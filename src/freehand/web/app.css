@@ -826,11 +826,16 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 #meter .meter-cost { color: var(--soft); }
 #meter .meter-sub { padding: 0 5px; border-radius: var(--radius-full); background: var(--fill);
                     color: var(--muted); font-size: var(--text-xs); }
-#meter-card { position: absolute; right: 0; bottom: 100%; margin-bottom: 8px; z-index: 20; width: 292px;
+#meter-card { position: absolute; right: 0; bottom: 100%; margin-bottom: 8px; z-index: 20;
+              width: min(292px, calc(100vw - 28px));
               display: none; flex-direction: column; gap: 6px; padding: 12px 14px; background: var(--raised);
               border: 1px solid var(--hair); border-radius: var(--radius-l); box-shadow: var(--shadow);
               font-size: var(--text-s); color: var(--ink); font-variant-numeric: tabular-nums; text-align: left; }
-#meter-wrap:hover #meter-card:not([hidden]), #meter:focus-visible + #meter-card:not([hidden]) { display: flex; }
+#meter-wrap.open #meter-card:not([hidden]),
+#meter:focus-visible + #meter-card:not([hidden]) { display: flex; }
+@media (hover: hover) {
+  #meter-wrap:hover #meter-card:not([hidden]) { display: flex; }
+}
 #meter-card .mc-head { font-weight: 600; color: var(--ink); }
 #meter-card .mc-row { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
 #meter-card .mc-label { color: var(--muted); }

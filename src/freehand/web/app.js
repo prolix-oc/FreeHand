@@ -3841,6 +3841,7 @@ function drawMeter() {
   if (!wrap || !btn || !card) return;
   const st = view.state;
   if (!view.session || !st) {
+    wrap.classList.remove("open");
     wrap.hidden = true;
     card.hidden = true;
     return;
@@ -3863,6 +3864,7 @@ function drawMeter() {
   const hasAnyTokens = totU.input_tokens > 0 || totU.output_tokens > 0 || ctxUsed > 0;
 
   if (!hasAnyTokens && !activeCost && !ctxWin && !hasSubs) {
+    wrap.classList.remove("open");
     wrap.hidden = true;
     card.hidden = true;
     return;
@@ -8500,10 +8502,26 @@ for (const kind of ["mouseenter", "focus"]) {
 }
 $("prompt")?.addEventListener("click", () => void pickPrompt($("prompt")));
 $("model").addEventListener("click", () => pickModelAndEffort());
+const closeMeterCard = () => $("meter-wrap")?.classList.remove("open");
 $("meter")?.addEventListener("click", () => {
-  if (view.drawer === "context") closeDrawer();
-  else void showContext();
+  if (view.drawer === "context") { closeMeterCard(); closeDrawer(); return; }
+  const wrap = $("meter-wrap");
+  if (matchMedia("(hover: none), (pointer: coarse)").matches && wrap && !wrap.classList.contains("open")) {
+    wrap.classList.add("open");
+    return;
+  }
+  closeMeterCard();
+  void showContext();
 });
+document.addEventListener("pointerdown", (event) => {
+  if ($("meter-wrap")?.classList.contains("open") && !event.target.closest("#meter-wrap")) closeMeterCard();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !dialog.open && $("meter-wrap")?.classList.contains("open")) {
+    event.stopPropagation();
+    closeMeterCard();
+  }
+}, true);
 $("drawer-close").addEventListener("click", closeDrawer);
 $("latest").addEventListener("click", () => {
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) { toBottom(); return; }
