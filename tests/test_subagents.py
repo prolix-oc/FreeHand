@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -986,3 +988,21 @@ def test_spawn_subagent_validates_inputs_overrides_model_and_surfaces_child_erro
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_pinned_and_project_sidebar_subagent_toggles_stay_independent():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    web_dir = Path(server.__file__).parent / "web"
+    result = subprocess.run(
+        [node, str(Path(__file__).with_name("web_subagents_sidebar.js")), str(web_dir / "subagents.js")],
+        capture_output=True, text=True, timeout=15,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout == "ok\n"
+    # Verify app.js passes distinct sidebar scopes for pinned and project/conversation rows.
+    app_js = (web_dir / "app.js").read_text(encoding="utf-8")
+    assert 'decorateSidebarRow(row, s, scope)' in app_js
+    assert 'sessionRow(s, s.project, true, "pinned")' in app_js
+    assert 'sessionRow(s, undefined, false, scope)' in app_js

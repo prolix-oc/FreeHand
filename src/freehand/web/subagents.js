@@ -3,8 +3,36 @@
 (() => {
   const TOOL_NAMES = new Set(["spawn_subagent", "list_subagents", "wait_subagent", "stop_subagent", "set_system_prompt"]);
   const cache = new Map();       // root_id or session_id -> tree payload
-  const expanded = new Set();    // root session IDs expanded in the sidebar
-  const pending = new Map();     // sid -> in-flight promise
+  const expanded = new Set();     // "${scope}:${sid}" entries expanded in the sidebar
+  const autoExpanded = new Set(); // subagent session IDs whose root was already revealed on open
+  const pending = new Map();      // sid -> in-flight promise
+
+  const expandKey = (sid, scope = "list") => `${scope || "list"}:${sid}`;
+
+  function hasExpandedInstance(sid) {
+    const suffix = `:${sid}`;
+    for (const key of expanded) {
+      if (key.endsWith(suffix)) return true;
+    }
+    return false;
+  }
+
+  function defaultScopeFor(rootId) {
+    const loose = view.overview?.no_project?.sessions;
+    if (Array.isArray(loose) && loose.some((s) => s.id === rootId)) return "conversations";
+    return "projects";
+  }
+
+  function autoExpandRoot(rootId, activeSid) {
+    if (!rootId || (activeSid && autoExpanded.has(activeSid))) return;
+    if (activeSid) autoExpanded.add(activeSid);
+    if (hasExpandedInstance(rootId)) return;
+    // Prefer the project/conversation row over the Pinned duplicate when revealing an active subagent.
+    const wraps = [...document.querySelectorAll(".sub-row-group[data-root-session]")]
+      .filter((wrap) => wrap.dataset.rootSession === rootId);
+    const primary = wraps.find((wrap) => wrap.dataset.expandScope !== "pinned") || wraps[0];
+    expanded.add(primary?.dataset.expandKey || expandKey(rootId, defaultScopeFor(rootId)));
+  }
   let refreshTimer = 0;
   let clockTimer = 0;
   let lastSession = null;
@@ -150,7 +178,7 @@
     const req = api(`/api/sessions/${sid}/subagents`)
       .then((data) => {
         storeTree(data);
-        if (data.root_id && data.ancestors?.length) expanded.add(data.root_id);
+        if (sid === view.session && data.root_id && data.ancestors?.length) autoExpandRoot(data.root_id, sid);
         if (sid === view.session) {
           if (data.usage && view.state && view.state.id === sid) {
             view.state = { ...view.state, usage: data.usage };
@@ -184,8 +212,9 @@
     if (!sid) return;
     if (lastSession !== sid) {
       lastSession = sid;
+      autoExpanded.delete(sid);
       if (data.state?.ancestors?.length) {
-        expanded.add(data.state.ancestors[0].id);
+        autoExpandRoot(data.state.ancestors[0].id, sid);
       }
     }
     drawHeader();
@@ -528,7 +557,7 @@
   }
 
   // ---- sidebar expandable subagent trees --------------------------------------------------------------------------
-  function decorateSidebarRow(row, s) {
+  function decorateSidebarRow(row, s, scope = "list") {
     const preview = previewText(s);
     if (preview) {
       const line = el("span", "preview", preview);
@@ -537,24 +566,26 @@
     }
     const counts = s.subagent_counts;
     if (counts && counts.total > 0) {
+      const key = expandKey(s.id, scope);
       const wrap = el("div", "sub-row-group");
       wrap.dataset.rootSession = s.id;
+      wrap.dataset.expandScope = scope || "list";
+      wrap.dataset.expandKey = key;
       const toggle = el("button", `sub-badge${counts.running > 0 ? " running" : ""}`);
       toggle.type = "button";
-      const isOpen = expanded.has(s.id);
+      const isOpen = expanded.has(key);
       toggle.setAttribute("aria-expanded", String(isOpen));
       toggle.title = "Toggle subagents";
       const badgeLabel = counts.running > 0 ? `${counts.running}/${counts.total}` : String(counts.total);
       toggle.append(icon("chev"), el("span", "", badgeLabel));
       toggle.addEventListener("click", (event) => {
         event.stopPropagation();
-        if (expanded.has(s.id)) expanded.delete(s.id);
+        if (expanded.has(key)) expanded.delete(key);
         else {
-          expanded.add(s.id);
+          expanded.add(key);
           loadTree(s.id, { force: true });
         }
-        toggle.setAttribute("aria-expanded", String(expanded.has(s.id)));
-        renderSidebarTreeFor(wrap, s.id);
+        renderSidebarTreeFor(wrap, s.id, key);
       });
       const meta = row.querySelector(".meta");
       if (meta) meta.before(toggle);
@@ -562,16 +593,19 @@
       wrap.append(row);
       if (isOpen) {
         if (!cache.has(s.id)) loadTree(s.id);
-        renderSidebarTreeFor(wrap, s.id);
+        renderSidebarTreeFor(wrap, s.id, key);
       }
       return wrap;
     }
     return row;
   }
 
-  function renderSidebarTreeFor(wrap, sid) {
+  function renderSidebarTreeFor(wrap, sid, key = wrap.dataset.expandKey || expandKey(sid)) {
+    const isOpen = expanded.has(key);
+    const toggle = wrap.querySelector(":scope > .row > .sub-badge");
+    if (toggle) toggle.setAttribute("aria-expanded", String(isOpen));
     wrap.querySelector(":scope > .sub-side-tree")?.remove();
-    if (!expanded.has(sid)) return;
+    if (!isOpen) return;
     const data = cache.get(sid);
     const box = el("div", "sub-side-tree");
     if (!data?.tree?.children?.length) {
@@ -588,7 +622,8 @@
   function drawSidebarTrees() {
     for (const wrap of document.querySelectorAll(".sub-row-group[data-root-session]")) {
       const sid = wrap.dataset.rootSession;
-      if (expanded.has(sid)) renderSidebarTreeFor(wrap, sid);
+      const key = wrap.dataset.expandKey || expandKey(sid);
+      renderSidebarTreeFor(wrap, sid, key);
     }
   }
 

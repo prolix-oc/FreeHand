@@ -4212,7 +4212,7 @@ function hasDraft(id) {
   return Boolean((drafts[id] || "").trim() || draftImages[id]?.length || draftFiles[id]?.length);
 }
 
-function sessionRow(s, meta = sessionTime(s), project = false) {
+function sessionRow(s, meta = sessionTime(s), project = false, scope = "list") {
   if (!(s.id in seen) || readingSession(s.id)) markSeen(s.id, s.updated);
   const busy = rowBusy(s), unread = unreadRow(s);
   const drafted = !busy && !unread && hasDraft(s.id);
@@ -4290,7 +4290,7 @@ function sessionRow(s, meta = sessionTime(s), project = false) {
       if (next) next.focus(); else if (event.key === "ArrowUp" && !find.parentNode.hidden) find.focus();
     }
   });
-  return window.freehandSubagents?.decorateSidebarRow ? window.freehandSubagents.decorateSidebarRow(row, s) : row;
+  return window.freehandSubagents?.decorateSidebarRow ? window.freehandSubagents.decorateSidebarRow(row, s, scope) : row;
 }
 
 // When the rows are out of sight, working takes priority over finished but unread.
@@ -4413,8 +4413,9 @@ function recent(items, kind, selected) {
 
 function appendSessions(box, group) {
   const kind = group.path === null ? "conversations" : "sessions";
+  const scope = group.path === null ? "conversations" : "projects";
   const rows = recent(group.sessions, kind, (s) => s.id === view.session);
-  for (const s of rows) box.append(sessionRow(s));
+  for (const s of rows) box.append(sessionRow(s, undefined, false, scope));
   if (!rows.length) box.append(el("div", "none", group.archived ? `Only archived ${kind}` : `No ${kind} yet`));
   if (group.count > rows.length) box.append(viewAll(kind, group));
 }
@@ -4522,7 +4523,7 @@ function drawSidebarPage(page) {
     if (period !== previous) list.append(el("div", "period", period));
     previous = period;
     list.append(kind === "projects" ? projectHead(item, item.path === place(), true)
-      : sessionRow(item));
+      : sessionRow(item, undefined, false, "history"));
   }
   if (page.failed) {
     const retry = el("button", "quiet", "Try again");
@@ -4594,7 +4595,7 @@ function drawSessionLists() {
       : sessionGroups(view.overview).flatMap((p) => p.sessions.filter((s) => (s.title || "").toLowerCase().includes(q)
         || projectMatches(p, q)).map((s) => [s, p.name])).sort((a, b) => b[0].asked - a[0].asked);
     for (const [s, name] of hits) {
-      const row = results.appendChild(sessionRow(s, name, true));
+      const row = results.appendChild(sessionRow(s, name, true, "search"));
       const target = row.matches?.(".row") ? row : row.querySelector(".row");
       if (s.line && target) {
         target.classList.add("hit");
@@ -4605,7 +4606,7 @@ function drawSessionLists() {
     drawActivity();
     return;
   }
-  for (const s of pinned) pinnedList.append(sessionRow(s, s.project, true));
+  for (const s of pinned) pinnedList.append(sessionRow(s, s.project, true, "pinned"));
   if (!none) appendSessions(conversations, loose);
   drawConversationDot();
   const shown = recent(projects, "projects", (p) => p.path === place());
