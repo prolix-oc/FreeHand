@@ -63,6 +63,7 @@ export default {
   "$1 must be a JSON object.": "$1 має бути об’єктом JSON.",
   "$1 of $2": "$1 з $2",
   "$1 of interface data · $2 terminals": "Дані інтерфейсу: $1 · терміналів: $2",
+  "$1 questions": "Запитань: $1",
   "$1 questions for you": "Запитань до вас: $1",
   "$1 removed": "$1 прибрано",
   ["$1 reports what is left of a plan only through the $2, which is not installed on this "
@@ -86,6 +87,7 @@ export default {
   "(next turn)": "(наступний хід)",
   "(no title)": "(без назви)",
   "/ commands · @ files · ! your own shell": "/ команди · @ файли · ! власна командна оболонка",
+  "1 question": "1 запитання",
   "1 question for you": "До вас 1 запитання",
   "7 days": "7 днів",
   "A blank page? The server may refuse to be framed: open it in your browser.":
@@ -302,6 +304,8 @@ export default {
   "Close terminal…": "Закрити термінал…",
   "Close the sidebar": "Закрити бічну панель",
   "Close this terminal": "Закрити цей термінал",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "Після закриття вікна Freehand згортається в трей. Вихід також зупиняє локальну службу.",
   "Codex CLI was not installed.": "Codex CLI не встановлено.",
   "Collapse queued message": "Згорнути повідомлення в черзі",
   "Comfortable": "Вільно",
@@ -911,8 +915,6 @@ export default {
   "Ollama (local)": "Ollama (локально)",
   "On": "Увімкнено",
   "On $1": "На гілці $1",
-  "One loop, one bash tool, and a transcript the model edits itself.":
-    "Один цикл, один інструмент bash і журнал розмови, який модель редагує сама.",
   "Only archived sessions": "Лише архівовані сеанси",
   "Only chosen": "Лише вибрані",
   "Only the $1 turned on below. The service is not asked.":
@@ -1030,6 +1032,7 @@ export default {
   "Quick switcher": "Швидкий перехід",
   "Quick switcher results": "Результати в меню швидкого перемикання",
   "Quiet": "Тихий режим",
+  "Quit Freehand completely": "Повністю вийти з Freehand",
   "Ran $1 command": "Виконано команд: $1",
   "Ran $1 commands": "Виконано команд: $1",
   "Read only · $1": "Лише для читання · $1",

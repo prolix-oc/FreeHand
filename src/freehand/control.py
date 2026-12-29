@@ -945,6 +945,8 @@ class Controller:
                 if not self.turn(message, images):
                     break
                 with self.lock:
+                    if self.stopping:
+                        break                        # Stop came while the finished turn's file changes were compared
                     # Apply the choice before taking a follow-up so a failed switch can return it unsent.
                     changed = bool(self.pending)
                     if changed:

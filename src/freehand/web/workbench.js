@@ -910,7 +910,8 @@
       const unread = (s) => !s.busy && s.updated > reviewedAt(s) + 1;
       const failed = (s) => !s.busy && ["error", "failed", "interrupted"].includes(s.status);
       // failed ones wait here until looked at, as the unread do: reviewed, they leave, and All still lists them
-      const tests = { running: (s) => s.busy, failed: (s) => failed(s) && unread(s), unread, all: () => true };
+      const tests = { answers: (s) => s.question_count > 0, running: (s) => s.busy,
+        failed: (s) => failed(s) && unread(s), unread, all: () => true };
       const ago = (ts) => {
         const m = Math.round(Math.max(Date.now() / 1000 - ts, 0) / 60);
         return m < 1 ? tr("just now") : m < 60 ? tr("$1 min ago", m)
@@ -972,13 +973,17 @@
       const fill = (card, s) => {
         const [dot, main, side, actions] = card.children;
         const [title, sub, now] = main.children;
-        const kind = s.busy ? "working" : failed(s) ? "failed" : unread(s) ? "unread" : "idle";
+        const answering = filter === "answers";
+        const kind = answering ? "answers" : s.busy ? "working" : failed(s) ? "failed" : unread(s) ? "unread" : "idle";
         if (card.dataset.kind !== kind) {
           card.dataset.kind = kind;
           dot.className = `act-dot ${kind}`;
           if (kind === "working") dot.style.animationDelay = `-${(Date.now() % 5200) / 1000}s`;
           actions.replaceChildren();
-          if (s.busy) {
+          dot.replaceChildren();
+          if (answering) {
+            dot.append(icon("questionCircle"));
+          } else if (s.busy) {
             // a small round stop, there while the row is pointed at or reached by keyboard
             const stop = el("button", "icon act-stop");
             stop.type = "button";
@@ -1013,11 +1018,14 @@
             ? `${childCounts.running}/${childCounts.total} subagents running`
             : `${childCounts.total} subagent${childCounts.total === 1 ? "" : "s"}`)
           : "";
-        const progress = s.busy ? [s.steps ? tr(s.steps === 1 ? "$1 step"
+        const progress = s.busy && !answering ? [s.steps ? tr(s.steps === 1 ? "$1 step"
           : "$1 steps", s.steps) : "",
           s.commands ? tr(s.commands === 1 ? "$1 command" : "$1 commands", s.commands) : ""] : [];
         sub.textContent = [lineage, s.branch, modelLabel(s.model), childLabel, ...progress].filter(Boolean).join(" · ");
-        if (s.busy) {
+        if (answering) {
+          const count = s.question_count === 1 ? tr("1 question") : tr("$1 questions", s.question_count);
+          side.replaceChildren(count, icon("chev"));
+        } else if (s.busy) {
           // what the conversation's own live line says: its latest step's description, kept while the model
           // thinks between steps; a command only when its step has none, as the conversation shows it
           const d = s.doing, raw = d?.kind === "command" && !d.label;
@@ -1051,6 +1059,7 @@
       const drawTabs = () => {
         for (const tab of tabs.children) {
           const n = tab.dataset.filter === "all" ? 0 : items.filter(tests[tab.dataset.filter]).length;
+          tab.hidden = tab.dataset.filter === "answers" && !n;
           tab.classList.toggle("on", tab.dataset.filter === filter);
           tab.querySelector(".count").textContent = n ? String(n) : "";
         }
@@ -1059,8 +1068,11 @@
         const data = await request("tasks");
         if (!active(body)) return;
         items = data.items;
-        // opened with nothing running, it shows what finished since it was looked at: what its badge counted
-        if (first && !items.some((s) => s.busy) && items.some(unread)) filter = "unread";
+        // Prioritize questions on open, but never interrupt someone browsing another tab on a refresh.
+        const answers = items.some(tests.answers);
+        if (first || (filter === "answers" && !answers)) {
+          filter = answers ? "answers" : !items.some(tests.running) && items.some(unread) ? "unread" : "running";
+        }
         first = false;
         draw();
       };
@@ -1080,7 +1092,7 @@
         drawTabs();
         drawEmpty();
       };
-      for (const [key, en] of [["running", "Running"], ["failed", "Failed"],
+      for (const [key, en] of [["answers", "To answer"], ["running", "Running"], ["failed", "Failed"],
         ["unread", "Needs review"], ["all", "All"]]) {
         const tab = el("button", "btn", tr(en));
         tab.type = "button";
@@ -2762,6 +2774,12 @@
       }
       if (desktop?.checkUpdates) help.push(card(tr("Updates"), "", button(tr("Check for updates"),
         async () => { const result = await desktop.checkUpdates(); toast(result.message); })));
+      if (desktop?.platform === "win32" && desktop.quitFreehand) {
+        const quit = button(tr("Quit Freehand completely"), () => desktop.quitFreehand());
+        quit.title = "Ctrl+Q";
+        help.push(card(tr("Application"), tr("Closing the window hides Freehand in the tray. "
+          + "Quitting also stops the local service."), quit));
+      }
       const config = card(tr("Configuration"), data.config_ok ? "" : data.config_error,
         value(data.config_ok ? tr("Valid") : tr("Invalid")));
       if (!data.config_ok) config.append(button(tr("Back up and reset…"), async () => {

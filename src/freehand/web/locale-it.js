@@ -66,6 +66,7 @@ export default {
   "$1 must be a JSON object.": "$1 deve essere un oggetto JSON.",
   "$1 of $2": "$1 di $2",
   "$1 of interface data · $2 terminals": "$1 di dati dell’interfaccia · Terminali: $2",
+  "$1 questions": "$1 domande",
   "$1 questions for you": "Domande per te: $1",
   "$1 removed": "$1 rimosso",
   ["$1 reports what is left of a plan only through the $2, which is not installed on this "
@@ -90,6 +91,7 @@ export default {
   "(next turn)": "(prossimo turno)",
   "(no title)": "(senza titolo)",
   "/ commands · @ files · ! your own shell": "/ comandi · @ file · ! la tua shell",
+  "1 question": "1 domanda",
   "1 question for you": "1 domanda per te",
   "7 days": "7 giorni",
   "A blank page? The server may refuse to be framed: open it in your browser.":
@@ -312,6 +314,8 @@ export default {
   "Close terminal…": "Chiudi terminale…",
   "Close the sidebar": "Chiudi la barra laterale",
   "Close this terminal": "Chiudi questo terminale",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "Chiudendo la finestra, Freehand resta nell’area di notifica. Uscendo, si arresta anche il servizio locale.",
   "Codex CLI was not installed.": "Codex CLI non è stato installato.",
   "Collapse queued message": "Comprimi messaggio in coda",
   "Comfortable": "Comoda",
@@ -929,8 +933,6 @@ export default {
   "Ollama (local)": "Ollama (locale)",
   "On": "Attivato",
   "On $1": "Su $1",
-  "One loop, one bash tool, and a transcript the model edits itself.":
-    "Un solo ciclo, un solo strumento bash e una trascrizione che il modello modifica da sé.",
   "Only archived sessions": "Solo sessioni archiviate",
   "Only chosen": "Solo selezionati",
   "Only the $1 turned on below. The service is not asked.":
@@ -1050,6 +1052,7 @@ export default {
   "Quick switcher": "Cambio rapido",
   "Quick switcher results": "Risultati del selettore rapido",
   "Quiet": "Silenzioso",
+  "Quit Freehand completely": "Chiudi completamente Freehand",
   "Ran $1 command": "Eseguito $1 comando",
   "Ran $1 commands": "Comandi eseguiti: $1",
   "Read only · $1": "Sola lettura · $1",

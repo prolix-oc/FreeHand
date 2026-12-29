@@ -65,6 +65,7 @@ export default {
   "$1 must be a JSON object.": "$1 musi być obiektem JSON.",
   "$1 of $2": "$1 z $2",
   "$1 of interface data · $2 terminals": "Dane interfejsu: $1 · Terminale: $2",
+  "$1 questions": "Pytania: $1",
   "$1 questions for you": "Pytania do Ciebie: $1",
   "$1 removed": "Usunięto $1",
   ["$1 reports what is left of a plan only through the $2, which is not installed on this "
@@ -89,6 +90,7 @@ export default {
   "(next turn)": "(następna tura)",
   "(no title)": "(bez tytułu)",
   "/ commands · @ files · ! your own shell": "/ polecenia · @ pliki · ! własna powłoka",
+  "1 question": "1 pytanie",
   "1 question for you": "1 pytanie do Ciebie",
   "7 days": "7 dni",
   "A blank page? The server may refuse to be framed: open it in your browser.":
@@ -304,6 +306,8 @@ export default {
   "Close terminal…": "Zamknij terminal…",
   "Close the sidebar": "Zamknij pasek boczny",
   "Close this terminal": "Zamknij ten terminal",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "Po zamknięciu okna Freehand pozostaje w zasobniku. Wyjście zatrzymuje też usługę lokalną.",
   "Codex CLI was not installed.": "Nie zainstalowano Codex CLI.",
   "Collapse queued message": "Zwiń wiadomość w kolejce",
   "Comfortable": "Luźno",
@@ -912,8 +916,6 @@ export default {
   "Ollama (local)": "Ollama (lokalnie)",
   "On": "Wł.",
   "On $1": "Na gałęzi $1",
-  "One loop, one bash tool, and a transcript the model edits itself.":
-    "Jedna pętla, jedno narzędzie bash i zapis rozmowy, który model sam edytuje.",
   "Only archived sessions": "Tylko zarchiwizowane sesje",
   "Only chosen": "Tylko wybrane",
   "Only the $1 turned on below. The service is not asked.":
@@ -1032,6 +1034,7 @@ export default {
   "Quick switcher": "Szybkie przełączanie",
   "Quick switcher results": "Wyniki szybkiego przełączania",
   "Quiet": "Cichy",
+  "Quit Freehand completely": "Całkowicie zamknij Freehand",
   "Ran $1 command": "Wykonano $1 polecenie",
   "Ran $1 commands": "Wykonane polecenia: $1",
   "Read only · $1": "Tylko do odczytu · $1",

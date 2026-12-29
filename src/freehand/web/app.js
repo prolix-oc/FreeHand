@@ -48,6 +48,7 @@ const ICONS = {
   activity: "M3 12h4l3-7 4 14 3-7h4",
   prompt: "M5 7.5l4.5 4.5L5 16.5M12 17h7", columns: "M4 5h16v14H4zM12 5v14",
   wrap: "M4 6h16M4 12h12.5a3 3 0 0 1 0 6H13M15 16l-2 2 2 2M4 18h5",
+  questionCircle: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM9.4 9.4a2.7 2.5 0 1 1 4 2.2Q12 12.4 12 13.7M12 17h.01",
   checkCircle: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.5 12.5l2.5 2.5 4.5-5",
   alert: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7.5v5.5M12 16.5h.01",
   agents: "M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3zM12 12l8-4.5M12 12v9M12 12L4 7.5",
@@ -3467,6 +3468,7 @@ function setState(state) {
   const busy = atWork(state);
   // Opening a different conversation already redraws the list with its selection.
   if (previous && state && state.id === view.session && busy !== atWork(previous) && view.overview) drawSessions();
+  else if (view.overview && Boolean(state?.questions?.length) !== Boolean(previous?.questions?.length)) drawActivity();
   if (!$("title").isContentEditable) {                // being renamed: what the person types stays
     $("title").textContent = state?.title || window.freehandI18n.translate("New conversation");
   }
@@ -4604,23 +4606,27 @@ function setupSection(id) {
 // Pinned sessions can appear both in their group and at the top of the sidebar.
 function drawActivity() {
   const counted = new Set();
-  let running = 0, unread = 0;
+  let answers = 0, running = 0, unread = 0;
   for (const s of activityRows(view.overview)) {
     if (counted.has(s.id)) continue;
     counted.add(s.id);
+    // A conversation can still be working, or have finished with a question draft open.
+    if (liveRow(s) ? view.state.questions?.length : s.question_count) answers++;
     if (rowBusy(s)) running++;
     else if (unreadRow(s)) unread++;
   }
   const link = $("inbox");
-  link.classList.toggle("quiet-nav", !running && !unread);
+  link.classList.toggle("quiet-nav", !answers && !running && !unread);
   link.classList.toggle("live", running > 0);
   const badge = (kind, label, count) => {
     const node = link.querySelector(`.badge.${kind}`);
     node.hidden = !count;
     node.textContent = count > 99 ? "99+" : String(count || "");
+    if (kind === "asks" && count) node.prepend(icon("questionCircle"));
     node.title = `${label}: ${count}`;
     node.setAttribute("aria-label", node.title);
   };
+  badge("asks", freehandI18n.tr("To answer"), answers);
   badge("running", "Running", running);
   badge("unread", "Needs review", unread);
 }
@@ -4913,6 +4919,7 @@ function restoreImageURLs(images) {
 for (const images of Object.values(draftImages)) restoreImageURLs(images);
 const draftKey = () => view.session || `new:${place() || ""}`;
 let draftTimer = 0;
+let firstSendDraft = null;
 let draftReady = false;
 const draftsTouched = new Set();                      // only these are this tab's to write: another tab has its own
 // The same for attachments. Their lists change in place, and a file's preview is added to it later, so what tells is a
@@ -4923,26 +4930,43 @@ const attachmentsSaved = { "freehand.draftImages": copyAttachments(draftImages),
                            "freehand.draftFiles": copyAttachments(draftFiles) };
 const sameAttachments = (a = [], b = []) => a.length === b.length
   && a.every((item, i) => Object.keys({ ...item, ...b[i] }).every((k) => item[k] === b[i][k]));
-function saveAttachments(name, all) {
+function saveAttachments(name, all, accepted) {
   const before = attachmentsSaved[name], now = copyAttachments(all);
   const changed = Object.keys({ ...before, ...now }).filter((key) => !sameAttachments(before[key], now[key]));
   attachmentsSaved[name] = now;
   if (!changed.length) return;
   const stored = recall(name, {});
-  for (const key of changed) { if (now[key]?.length) stored[key] = now[key]; else delete stored[key]; }
+  for (const key of changed) {
+    // Do not remove attachments another tab replaced while the first send was pending.
+    if (key === accepted?.key && !sameAttachments(stored[key], before[key])) continue;
+    if (now[key]?.length) stored[key] = now[key]; else delete stored[key];
+  }
   keep(name, stored);
 }
-function saveDrafts() {
+function saveDrafts({ accepted } = {}) {
   clearTimeout(draftTimer);
   try {
+    const pending = firstSendDraft;
+    const edited = pending && draftsTouched.has(pending.key);
     const stored = JSON.parse(localStorage.getItem("freehand.drafts") || "{}");
-    for (const key of draftsTouched) { if (key in drafts) stored[key] = drafts[key]; else delete stored[key]; }
+    for (const key of draftsTouched) {
+      delete stored[key];  // Reinsert edits at the end: the cap below evicts in key order.
+      if (key in drafts) stored[key] = drafts[key];
+    }
     draftsTouched.clear();
+    // Keep an unacknowledged first attachment in the recovery copy, not in the live composer.
+    if (pending?.text && (edited || (pending.savedKey !== pending.key && !(pending.key in stored)))) {
+      pending.savedKey = pending.key;
+      pending.savedText = [pending.text, drafts[pending.key]].filter(Boolean).join("\n\n");
+      stored[pending.key] = pending.savedText;
+    }
     const keys = Object.keys(stored);
     for (const key of keys.slice(0, Math.max(0, keys.length - 40))) delete stored[key];   // bounded
     localStorage.setItem("freehand.drafts", JSON.stringify(stored));
-    saveAttachments("freehand.draftImages", draftImages);
-    saveAttachments("freehand.draftFiles", draftFiles);
+    const withPending = (all, items) => items?.length
+      ? { ...all, [pending.key]: [...items, ...(all[pending.key] || [])] } : all;
+    saveAttachments("freehand.draftImages", withPending(draftImages, pending?.images), accepted);
+    saveAttachments("freehand.draftFiles", withPending(draftFiles, pending?.files), accepted);
   } catch { /* full or private */ }
 }
 function syncAttachments(name, before, stored) {
@@ -4990,7 +5014,10 @@ function keepDraft() {
   draftReady = true;
   window.freehandSuggestions?.draftChanged();
   const key = draftKey(), had = hasDraft(key);
-  if ((drafts[key] || "") !== input.value) draftsTouched.add(key);
+  if ((drafts[key] || "") !== input.value) {
+    draftsTouched.delete(key);  // Several edits can share a save timer.
+    draftsTouched.add(key);
+  }
   if (input.value) drafts[key] = input.value; else delete drafts[key];
   if (view.images.length || pendingAttachments().some((r) => r.image)) draftImages[key] = view.images;
   else delete draftImages[key];
@@ -5918,6 +5945,7 @@ async function send(mode = "steer") {
     }, 800);
   }
   const giveBack = () => {
+    firstSendDraft = null;                         // the regular draft will own the attachments again
     if (first?.isConnected) {
       first.remove();
       if (!log.childElementCount) log.append(welcome(true));
@@ -5943,6 +5971,10 @@ async function send(mode = "steer") {
     const back = key.startsWith("new:") ? () => openFolder(key.slice(4) || null) : () => guard(openSession)(key);
     toast("Message not sent. It is kept as a draft where you wrote it.", ["Go back", back]);
   };
+  if (first && (images.length || files.length)) {
+    // The draft key moves from the welcome page to the new session as soon as it opens.
+    firstSendDraft = { get key() { return key; }, text: input.value, images, files };
+  }
   input.value = "";
   view.images = [];
   view.files = [];
@@ -5982,13 +6014,24 @@ async function send(mode = "steer") {
   } finally {
     clearTimeout(delay);
     first?.querySelector(".starting")?.remove();
+    if (firstSendDraft) {
+      const accepted = firstSendDraft;
+      firstSendDraft = null;
+      // Only clear our own recovery text, not a newer draft from another tab.
+      if (accepted.savedKey === key && recall("freehand.drafts", {})[key] === accepted.savedText) {
+        draftsTouched.add(key);
+      }
+      saveDrafts({ accepted });
+    }
     view.sending = false;
   }
 }
 
 const runShell = async (text) => {
+  const submitted = input.value;
   const share = !text.startsWith("!!");
   const command = text.slice(share ? 1 : 2).trim();
+  let sentSession;
   if (!command) {
     notice("Write a command after ! to run it in your shell (!! keeps its output from the model).");
     return;
@@ -5997,7 +6040,8 @@ const runShell = async (text) => {
   view.sending = true;
   try {
     if (!(await ensureSession())) return;
-    input.value = "";
+    // The new session carries the composer, including edits made while it was opening.
+    if (input.value === submitted) input.value = "";
     grow();
   } catch (err) {
     notice(err.message);
@@ -6005,9 +6049,23 @@ const runShell = async (text) => {
   } finally { view.sending = false; }
   try {
     log.querySelector(".welcome")?.remove();
+    sentSession = view.session;
     await api(at("shell"), { command, share });
   } catch (err) {
-    if (!input.value.trim()) putInInput(text);       // not run: the command back, to try again
+    // Before dispatch the command is still in the composer. Never mix a shell command with a newer draft.
+    // A file can still be reading and not yet appear in the draft's attachments.
+    const canRestore = sentSession && !hasDraft(sentSession) && !attachmentReads.some((r) => r.key === sentSession);
+    if (sentSession && sentSession !== view.session) {
+      if (canRestore && !drafts[sentSession]) {
+        drafts[sentSession] = text;
+        draftsTouched.add(sentSession);
+        saveDrafts();
+        if (view.overview) drawSessions();
+      }
+      toast(err.message, ["Go back", () => guard(openSession)(sentSession)]);
+      return;
+    }
+    if (canRestore && !input.value.trim()) putInInput(text);
     notice(err.message);
   }
 };
@@ -8216,7 +8274,7 @@ async function openSettings(tab = null, adding = null) {
         mark.alt = "";
         const words = el("div");
         words.append(el("b", "", `Freehand ${data.version}`),
-                     el("span", "", "One loop, one bash tool, and a transcript the model edits itself."));
+                     el("span", "", "Give the model a freehand!"));
         hero.append(mark, words);
         pane.append(hero, el("h3", "", "Where things are"));
         for (const [label, path] of [["Settings", data.paths.config], ["Conversations", data.paths.sessions]]) {

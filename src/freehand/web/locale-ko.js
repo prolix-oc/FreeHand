@@ -61,6 +61,7 @@ export default {
   "$1 must be a JSON object.": "$1은(는) JSON 객체여야 합니다.",
   "$1 of $2": "$2 중 $1",
   "$1 of interface data · $2 terminals": "인터페이스 데이터 $1 · 터미널 $2개",
+  "$1 questions": "질문 $1개",
   "$1 questions for you": "사용자에게 보낸 질문 $1개",
   "$1 removed": "$1 제거됨",
   ["$1 reports what is left of a plan only through the $2, which is not installed on this "
@@ -83,6 +84,7 @@ export default {
   "(next turn)": "(다음 턴)",
   "(no title)": "(제목 없음)",
   "/ commands · @ files · ! your own shell": "/ 명령어 · @ 파일 · ! 내 셸",
+  "1 question": "질문 1개",
   "1 question for you": "답변이 필요한 질문 1개",
   "7 days": "7일",
   "A blank page? The server may refuse to be framed: open it in your browser.":
@@ -276,6 +278,8 @@ export default {
   "Close terminal…": "터미널 닫기…",
   "Close the sidebar": "사이드바 닫기",
   "Close this terminal": "이 터미널 닫기",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "창을 닫으면 Freehand가 트레이로 숨겨집니다. 완전히 종료하면 로컬 서비스도 중지됩니다.",
   "Codex CLI was not installed.": "Codex CLI가 설치되지 않았습니다.",
   "Collapse queued message": "대기 중인 메시지 접기",
   "Comfortable": "여유롭게",
@@ -822,7 +826,6 @@ export default {
   "Ollama (local)": "Ollama(로컬)",
   "On": "켜기",
   "On $1": "$1에서 작업",
-  "One loop, one bash tool, and a transcript the model edits itself.": "루프 하나, bash 도구 하나, 그리고 모델이 직접 편집하는 대화 기록.",
   "Only archived sessions": "보관된 세션만",
   "Only chosen": "선택한 항목만",
   "Only the $1 turned on below. The service is not asked.": "아래에서 활성화한 모델 $1개만 표시합니다. 서비스에 모델 목록을 요청하지 않습니다.",
@@ -934,6 +937,7 @@ export default {
   "Quick switcher": "빠른 전환",
   "Quick switcher results": "빠른 전환 검색 결과",
   "Quiet": "조용히",
+  "Quit Freehand completely": "Freehand 완전히 종료",
   "Ran $1 command": "명령 $1개 실행함",
   "Ran $1 commands": "명령어 $1개 실행함",
   "Read only · $1": "읽기 전용 · $1",

@@ -65,6 +65,7 @@ export default {
   "$1 must be a JSON object.": "$1 phải là một đối tượng JSON.",
   "$1 of $2": "$1 trên $2",
   "$1 of interface data · $2 terminals": "$1 dữ liệu giao diện · $2 thiết bị đầu cuối",
+  "$1 questions": "$1 câu hỏi",
   "$1 questions for you": "$1 câu hỏi dành cho bạn",
   "$1 removed": "Đã gỡ $1",
   ["$1 reports what is left of a plan only through the $2, which is not installed on this "
@@ -89,6 +90,7 @@ export default {
   "(next turn)": "(lượt tiếp theo)",
   "(no title)": "(không có tiêu đề)",
   "/ commands · @ files · ! your own shell": "/ lệnh · @ tệp · ! shell của bạn",
+  "1 question": "1 câu hỏi",
   "1 question for you": "Có 1 câu hỏi dành cho bạn",
   "7 days": "7 ngày",
   "A blank page? The server may refuse to be framed: open it in your browser.":
@@ -305,6 +307,8 @@ export default {
   "Close terminal…": "Đóng thiết bị đầu cuối…",
   "Close the sidebar": "Đóng thanh bên",
   "Close this terminal": "Đóng thiết bị đầu cuối này",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "Khi đóng cửa sổ, Freehand vẫn chạy trong khay hệ thống. Khi thoát, dịch vụ cục bộ cũng dừng.",
   "Codex CLI was not installed.": "Codex CLI chưa được cài đặt.",
   "Collapse queued message": "Thu gọn tin nhắn đang chờ gửi",
   "Comfortable": "Thoáng",
@@ -905,8 +909,6 @@ export default {
   "Ollama (local)": "Ollama (cục bộ)",
   "On": "Bật",
   "On $1": "Trên $1",
-  "One loop, one bash tool, and a transcript the model edits itself.":
-    "Một vòng lặp, một công cụ bash và một bản ghi hội thoại do mô hình tự chỉnh sửa.",
   "Only archived sessions": "Chỉ các phiên đã lưu trữ",
   "Only chosen": "Chỉ các mục đã chọn",
   "Only the $1 turned on below. The service is not asked.": "Chỉ $1 mô hình được bật bên dưới. Không truy vấn dịch vụ.",
@@ -1021,6 +1023,7 @@ export default {
   "Quick switcher": "Chuyển nhanh",
   "Quick switcher results": "Kết quả trong công cụ chuyển nhanh",
   "Quiet": "Yên lặng",
+  "Quit Freehand completely": "Thoát hẳn Freehand",
   "Ran $1 command": "Đã chạy $1 lệnh",
   "Ran $1 commands": "Đã chạy $1 lệnh",
   "Read only · $1": "Chỉ đọc · $1",

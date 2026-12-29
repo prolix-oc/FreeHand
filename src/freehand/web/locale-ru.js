@@ -63,6 +63,7 @@ export default {
   "$1 must be a JSON object.": "$1 должен быть объектом JSON.",
   "$1 of $2": "$1 из $2",
   "$1 of interface data · $2 terminals": "Данные интерфейса: $1 · Терминалов: $2",
+  "$1 questions": "Вопросов: $1",
   "$1 questions for you": "Вопросов к вам: $1",
   "$1 removed": "Убрано: $1",
   ["$1 reports what is left of a plan only through the $2, which is not installed on this "
@@ -86,6 +87,7 @@ export default {
   "(next turn)": "(следующий ход)",
   "(no title)": "(без названия)",
   "/ commands · @ files · ! your own shell": "/ команды · @ файлы · ! ваша командная оболочка",
+  "1 question": "1 вопрос",
   "1 question for you": "К вам 1 вопрос",
   "7 days": "7 дней",
   "A blank page? The server may refuse to be framed: open it in your browser.":
@@ -303,6 +305,8 @@ export default {
   "Close terminal…": "Закрыть терминал…",
   "Close the sidebar": "Закрыть боковую панель",
   "Close this terminal": "Закрыть этот терминал",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "При закрытии окна Freehand сворачивается в трей. При выходе также останавливается локальная служба.",
   "Codex CLI was not installed.": "Codex CLI не установлен.",
   "Collapse queued message": "Свернуть сообщение в очереди",
   "Comfortable": "Свободно",
@@ -910,8 +914,6 @@ export default {
   "Ollama (local)": "Ollama (локально)",
   "On": "Вкл.",
   "On $1": "В ветке $1",
-  "One loop, one bash tool, and a transcript the model edits itself.":
-    "Один цикл, один инструмент bash и журнал беседы, который модель редактирует сама.",
   "Only archived sessions": "Только архивные сессии",
   "Only chosen": "Только выбранные",
   "Only the $1 turned on below. The service is not asked.":
@@ -1029,6 +1031,7 @@ export default {
   "Quick switcher": "Быстрый переход",
   "Quick switcher results": "Результаты поиска для быстрого переключения",
   "Quiet": "Тихий режим",
+  "Quit Freehand completely": "Полностью выйти из Freehand",
   "Ran $1 command": "Выполнено команд: $1",
   "Ran $1 commands": "Выполнено команд: $1",
   "Read only · $1": "Только чтение · $1",

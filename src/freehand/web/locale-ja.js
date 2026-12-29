@@ -61,6 +61,7 @@ export default {
   "$1 must be a JSON object.": "$1 は JSON オブジェクトである必要があります。",
   "$1 of $2": "$1 / $2",
   "$1 of interface data · $2 terminals": "UI データ $1 · ターミナル $2 個",
+  "$1 questions": "質問 $1 件",
   "$1 questions for you": "あなたへの質問：$1 件",
   "$1 removed": "$1 を取り除きました",
   ["$1 reports what is left of a plan only through the $2, which is not installed on this "
@@ -83,6 +84,7 @@ export default {
   "(next turn)": "（次のターン）",
   "(no title)": "（無題）",
   "/ commands · @ files · ! your own shell": "/ コマンド · @ ファイル · ! 自分のシェルで実行",
+  "1 question": "質問 1 件",
   "1 question for you": "質問が 1 件あります",
   "7 days": "7 日間",
   "A blank page? The server may refuse to be framed: open it in your browser.":
@@ -276,6 +278,8 @@ export default {
   "Close terminal…": "ターミナルを閉じる…",
   "Close the sidebar": "サイドバーを閉じる",
   "Close this terminal": "このターミナルを閉じる",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "ウィンドウを閉じると Freehand はトレイに格納されます。完全に終了するとローカルサービスも停止します。",
   "Codex CLI was not installed.": "Codex CLI はインストールされませんでした。",
   "Collapse queued message": "キュー内のメッセージを折りたたむ",
   "Comfortable": "ゆったり",
@@ -823,7 +827,6 @@ export default {
   "Ollama (local)": "Ollama（ローカル）",
   "On": "オン",
   "On $1": "$1 上",
-  "One loop, one bash tool, and a transcript the model edits itself.": "1 つのループ、1 つの bash ツール、そしてモデル自身が編集する会話記録。",
   "Only archived sessions": "アーカイブ済みのセッションのみ",
   "Only chosen": "選択したもののみ",
   "Only the $1 turned on below. The service is not asked.": "以下で有効にした $1 件のみ。サービスへの問い合わせは行いません。",
@@ -935,6 +938,7 @@ export default {
   "Quick switcher": "クイック切り替え",
   "Quick switcher results": "クイックスイッチャーの検索結果",
   "Quiet": "控えめ",
+  "Quit Freehand completely": "Freehand を完全に終了",
   "Ran $1 command": "コマンドを $1 件実行しました",
   "Ran $1 commands": "$1 件のコマンドを実行しました",
   "Read only · $1": "読み取り専用 · $1",

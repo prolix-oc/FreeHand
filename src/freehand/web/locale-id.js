@@ -64,6 +64,7 @@ export default {
   "$1 must be a JSON object.": "$1 harus berupa objek JSON.",
   "$1 of $2": "$1 dari $2",
   "$1 of interface data · $2 terminals": "$1 data antarmuka · $2 terminal",
+  "$1 questions": "$1 pertanyaan",
   "$1 questions for you": "$1 pertanyaan untuk Anda",
   "$1 removed": "$1 dihapus",
   ["$1 reports what is left of a plan only through the $2, which is not installed on this "
@@ -87,6 +88,7 @@ export default {
   "(next turn)": "(giliran berikutnya)",
   "(no title)": "(tanpa judul)",
   "/ commands · @ files · ! your own shell": "/ perintah · @ berkas · ! shell Anda sendiri",
+  "1 question": "1 pertanyaan",
   "1 question for you": "1 pertanyaan untuk Anda",
   "7 days": "7 hari",
   "A blank page? The server may refuse to be framed: open it in your browser.":
@@ -304,6 +306,8 @@ export default {
   "Close terminal…": "Tutup terminal…",
   "Close the sidebar": "Tutup bilah samping",
   "Close this terminal": "Tutup terminal ini",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "Menutup jendela menyembunyikan Freehand di baki sistem. Keluar juga menghentikan layanan lokal.",
   "Codex CLI was not installed.": "Codex CLI tidak terinstal.",
   "Collapse queued message": "Ciutkan pesan dalam antrean",
   "Comfortable": "Nyaman",
@@ -905,8 +909,6 @@ export default {
   "Ollama (local)": "Ollama (lokal)",
   "On": "Aktif",
   "On $1": "Di $1",
-  "One loop, one bash tool, and a transcript the model edits itself.":
-    "Satu loop, satu alat bash, dan transkrip yang disunting sendiri oleh model.",
   "Only archived sessions": "Hanya sesi yang diarsipkan",
   "Only chosen": "Hanya yang dipilih",
   "Only the $1 turned on below. The service is not asked.":
@@ -1024,6 +1026,7 @@ export default {
   "Quick switcher": "Beralih cepat",
   "Quick switcher results": "Hasil pengalih cepat",
   "Quiet": "Senyap",
+  "Quit Freehand completely": "Keluar sepenuhnya dari Freehand",
   "Ran $1 command": "Menjalankan $1 perintah",
   "Ran $1 commands": "Menjalankan $1 perintah",
   "Read only · $1": "Hanya baca · $1",

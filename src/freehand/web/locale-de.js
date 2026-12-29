@@ -65,6 +65,7 @@ export default {
   "$1 must be a JSON object.": "$1 muss ein JSON-Objekt sein.",
   "$1 of $2": "$1 von $2",
   "$1 of interface data · $2 terminals": "Daten der Benutzeroberfläche: $1 · Terminals: $2",
+  "$1 questions": "$1 Fragen",
   "$1 questions for you": "Fragen an dich: $1",
   "$1 removed": "$1 entfernt",
   ["$1 reports what is left of a plan only through the $2, which is not installed on this "
@@ -89,6 +90,7 @@ export default {
   "(next turn)": "(nächste Runde)",
   "(no title)": "(ohne Titel)",
   "/ commands · @ files · ! your own shell": "/ Befehle · @ Dateien · ! eigene Shell",
+  "1 question": "1 Frage",
   "1 question for you": "1 Frage an dich",
   "7 days": "7 Tage",
   "A blank page? The server may refuse to be framed: open it in your browser.":
@@ -314,6 +316,8 @@ export default {
   "Close terminal…": "Terminal schließen…",
   "Close the sidebar": "Seitenleiste schließen",
   "Close this terminal": "Dieses Terminal schließen",
+  "Closing the window hides Freehand in the tray. Quitting also stops the local service.":
+    "Beim Schließen bleibt Freehand im Infobereich. Beim Beenden wird auch der lokale Dienst gestoppt.",
   "Codex CLI was not installed.": "Codex CLI wurde nicht installiert.",
   "Collapse queued message": "Nachricht in der Warteschlange einklappen",
   "Comfortable": "Geräumig",
@@ -926,8 +930,6 @@ export default {
   "Ollama (local)": "Ollama (lokal)",
   "On": "Ein",
   "On $1": "Auf $1",
-  "One loop, one bash tool, and a transcript the model edits itself.":
-    "Eine Schleife, ein Bash-Tool und ein Protokoll, das das Modell selbst bearbeitet.",
   "Only archived sessions": "Nur archivierte Sitzungen",
   "Only chosen": "Nur ausgewählte",
   "Only the $1 turned on below. The service is not asked.":
@@ -1046,6 +1048,7 @@ export default {
   "Quick switcher": "Schnellwechsel",
   "Quick switcher results": "Ergebnisse der Schnellauswahl",
   "Quiet": "Still",
+  "Quit Freehand completely": "Freehand vollständig beenden",
   "Ran $1 command": "$1 Befehl ausgeführt",
   "Ran $1 commands": "Ausgeführte Befehle: $1",
   "Read only · $1": "Schreibgeschützt · $1",
