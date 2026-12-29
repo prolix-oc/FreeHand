@@ -44,7 +44,7 @@ from rich.table import Table
 from rich.text import Text
 
 from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inputs, meter, prompts,
-                      questions, session, style, tui, updates, usercommands)
+                      questions, session, style, term_images, tui, updates, usercommands)
 from freehand.runtime import auth, osutil, providers
 from freehand.runtime.agent import PRICING, Agent, Cancelled, SessionBusy, base_model, image_part, plan_signs
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots, warm_async
@@ -732,6 +732,10 @@ class Renderer:
         self._tail: tuple[Any, list[str]] = (None, [])
         self.logc: Any = None                # the full screen's LogConsole: lets a retry take a cut reply back
         self.call_state: tuple[Any, ...] | None = None
+        self.session_dir: Path | None = None
+        self.image_protocol = term_images.detect_protocol(is_tty=bool(console.is_terminal),
+                                                          color_system=console.color_system)
+        self.image_overlay: term_images.ImageOverlay | None = None
         self.set_theme(style.detect(theme))
 
     def paint_spinner(self, frame: str, words: str) -> str:
@@ -1336,6 +1340,15 @@ class Renderer:
         t0, t1 = int(data.get("tokens_before") or 0), data.get("tokens_after_est")
         meta = Text(f"≈{'+' if t1 >= t0 else '-'}{kfmt(abs(t1 - t0))} tokens", style="dim") if t0 and t1 is not None else None
         self.c.print(self.header("view_image", {}, meta, parts=[("accent", "◉ "), ("", "Viewed " + viewed_note(data["viewed"]))]))
+        if self.session_dir is not None and self.c.is_terminal:
+            bg = "#FFFFFF" if self.theme == "light" else "#18181B"
+            block = term_images.build_block(
+                self.session_dir, data["viewed"],
+                protocol=self.image_protocol, overlay=self.image_overlay,
+                bg_hex=bg, gutter=PIPE + "  ", gutter_style="rule",
+            )
+            if block is not None:
+                self.c.print(block)
 
     # ---- replay of a resumed session ---------------------------------------------------------------------------- #
     def cut_note(self) -> None:
@@ -1440,6 +1453,9 @@ class Interactive:
         tui.mouse_capture[0] = settings.get("mouse", True) is not False
         self.renderer.live_blocks = self.logc is not None
         self.renderer.logc = self.logc
+        if self.log is not None and self.renderer.image_protocol in ("kitty", "iterm"):
+            self.log.overlay = term_images.ImageOverlay(self.renderer.image_protocol)
+            self.renderer.image_overlay = self.log.overlay
         self.pt_input, self.pt_output = pt_input, pt_output
         self.prompt: tui.InputArea | None = None
         self.worker: threading.Thread | None = None
@@ -1496,6 +1512,7 @@ class Interactive:
         self.resumed = bool(self.agent.start())
         self.fresh = not self.resumed or not self.agent.items
         self.renderer.workdir = Path(self.agent.cfg.get("workdir") or self.cwd)
+        self.renderer.session_dir = session_dir
         self.renderer.server = urlparse_host(self.agent.cfg.get("api_base"))
         self.snaps = Snapshots(session_dir, Path(self.agent.cfg.get("workdir") or self.cwd))
         if self.fresh and self.trusted():
@@ -1873,13 +1890,16 @@ class Interactive:
         finally:
             self.status_cmd.close()
             if self.log is not None:
+                if self.log.overlay is not None and self.log.overlay.protocol == "kitty":
+                    sys.stdout.write(term_images.KITTY_CLEAR_ALL)
                 # prompt_toolkit turns line wrapping off while it draws and back on only in a "done" frame, which
                 # hold_screen skips; left off, every long line in the shell afterwards is cut at the edge.
                 sys.stdout.write("\x1b[?1049l\x1b[?7h\x1b[?25h")
                 # the conversation stays in the terminal's scrollback, as other coding agents leave it: on the
                 # alternate screen it went with it, and nothing of the session was left to scroll back to or find
                 for line in self.log.lines[-SCROLLBACK_LINES:]:
-                    sys.stdout.write(tui.MARKS.sub("", line.rsplit("\r", 1)[-1]) + "\x1b[0m\n")
+                    cleaned = term_images.strip_markers(tui.MARKS.sub("", line.rsplit("\r", 1)[-1]))
+                    sys.stdout.write(cleaned + "\x1b[0m\n")
                 sys.stdout.flush()
                 Console(highlight=False).print(Text(self.goodbye(), style="dim"), soft_wrap=True)
             self.end_session()

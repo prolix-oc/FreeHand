@@ -434,6 +434,9 @@ main:has(#log > .welcome) #dock { margin-bottom: auto; }
 .you .pics img, .note.queued .pics img { height: 84px; max-width: min(240px, 100%); object-fit: cover;
                  object-position: top left;
                  border-radius: var(--radius-m); border: 1px solid var(--hair); }
+.note.viewed .pics { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.note.viewed .pics img { display: block; max-height: 200px; max-width: min(400px, 100%); object-fit: contain;
+                         border-radius: var(--radius-m); border: 1px solid var(--hair); cursor: zoom-in; }
 .you .acts { position: absolute; right: 2px; top: calc(100% + 2px); display: flex; gap: 2px; opacity: 0;
              transition: opacity .12s; }
 .you:hover .acts, .you .acts:focus-within { opacity: 1; }

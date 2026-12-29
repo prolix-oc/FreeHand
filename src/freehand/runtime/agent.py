@@ -429,34 +429,35 @@ VIEW_LABEL_CHARS = 400                 # text a model may add beside the images 
 
 
 def image_payload(part: dict[str, Any]) -> str:
-    """An image part's data (a data: URL, base64, or a URL), whichever of the three formats it is in."""
+    """An image part's data (a data: URL, base64, or a URL), whichever provider format it is in."""
     if part.get("type") == "image":
         src = part.get("source") or {}
         return str(src.get("data") or src.get("url") or "")
+    if isinstance(part.get("inlineData"), dict):
+        inl = part["inlineData"]
+        mime, data = inl.get("mimeType"), inl.get("data")
+        return f"data:{mime};base64,{data}" if mime and data else str(data or "")
+    if isinstance(part.get("fileData"), dict):
+        return str(part["fileData"].get("fileUri") or "")
     url = part.get("image_url")
-    return str((url.get("url") if isinstance(url, dict) else url) or "")
+    return str((url.get("url") if isinstance(url, dict) else url) or part.get("path") or "")
 
 
 def image_size(payload: str) -> dict[str, int]:
     """{"kb": size, "w": width, "h": height} of a base64 image (width and height when the header gives them)."""
+    if payload.startswith(_images.PREFIX):
+        return {"kb": 0}
     b64 = payload.split("base64,", 1)[1] if payload.startswith("data:") else payload
     out = {"kb": len(b64) * 3 // 4 // 1024}
     try:
         head = base64.b64decode(b64[:87_384] + "=" * (-len(b64[:87_384]) % 4))
     except ValueError:
         return out
-    if head[:8] == b"\x89PNG\r\n\x1a\n" and len(head) >= 24:
+    dims = _images.image_dims(head)
+    if dims is not None:
+        out["w"], out["h"] = dims
+    elif head[:8] == b"\x89PNG\r\n\x1a\n" and len(head) >= 24:
         out["w"], out["h"] = int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
-    elif head[:6] in (b"GIF87a", b"GIF89a"):
-        out["w"], out["h"] = int.from_bytes(head[6:8], "little"), int.from_bytes(head[8:10], "little")
-    elif head[:3] == b"\xff\xd8\xff":
-        i = 2
-        while i + 9 < len(head) and head[i] == 0xFF:
-            marker, length = head[i + 1], int.from_bytes(head[i + 2:i + 4], "big")
-            if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
-                out["h"], out["w"] = int.from_bytes(head[i + 5:i + 7], "big"), int.from_bytes(head[i + 7:i + 9], "big")
-                break
-            i += 2 + length
     return out
 
 
@@ -470,15 +471,17 @@ def _edit_tokens(value: Any, out: list[tuple[str, str]]) -> None:
         for v in value:
             _edit_tokens(v, out)
     elif isinstance(value, dict):
-        if value.get("type") in IMAGE_TYPES:
+        if (value.get("type") in IMAGE_TYPES
+                or isinstance(value.get("inlineData"), dict) or isinstance(value.get("fileData"), dict)):
             out.append(("i", image_payload(value)))
         elif value.get("type") in TEXT_TYPES and isinstance(value.get("text"), str) and "content" not in value:
             out.append(("t", value["text"]))
         else:
-            own = {k: v for k, v in value.items() if k != "content"}
+            body_key = "parts" if isinstance(value.get("parts"), list) and "content" not in value else "content"
+            own = {k: v for k, v in value.items() if k != body_key}
             out.append(("u" if own.get("role") == "user" and own.get("type") in (None, "message") else "o",
                         json.dumps(own, sort_keys=True, ensure_ascii=False)))
-            _edit_tokens(value.get("content"), out)
+            _edit_tokens(value.get(body_key), out)
     elif value is not None:
         out.append(("o", json.dumps(value)))
 
@@ -492,10 +495,8 @@ def _image_message(item: dict[str, Any]) -> bool:
     return any(k == "i" for k, _ in parts) and all(k in ("i", "t") for k, _ in parts)
 
 
-def viewed_images(before: list[Any], after: list[Any]) -> list[dict[str, int]] | None:
-    """When an edit only puts images into the transcript, the way the prompt tells the model to view one, the new
-    images' sizes; None when it changed anything else. Short labels beside the images, a user message holding them,
-    and images taken out at the same time (swapping a screenshot for a newer one) still count as viewing."""
+def _viewed_payloads(before: list[Any], after: list[Any]) -> list[str] | None:
+    """Raw payloads of images newly added by a view-only transcript edit, or None when anything else changed."""
     a: list[tuple[str, str]] = []
     b: list[tuple[str, str]] = []
     _edit_tokens(before, a)
@@ -515,7 +516,15 @@ def viewed_images(before: list[Any], after: list[Any]) -> list[dict[str, int]] |
             return None
     if i < len(a) or label > VIEW_LABEL_CHARS:
         return None
-    return [image_size(d) for d in added]
+    return added
+
+
+def viewed_images(before: list[Any], after: list[Any]) -> list[dict[str, int]] | None:
+    """When an edit only puts images into the transcript, the way the prompt tells the model to view one, the new
+    images' sizes; None when it changed anything else. Short labels beside the images, a user message holding them,
+    and images taken out at the same time (swapping a screenshot for a newer one) still count as viewing."""
+    added = _viewed_payloads(before, after)
+    return [image_size(d) for d in added] if added is not None else None
 
 
 def strip_image_parts(items: list[dict[str, Any]]) -> int:
@@ -1110,7 +1119,8 @@ class Agent:
             return
         before, bytes_before = self.saved_len, self.saved_bytes
         old = self.items[:before]
-        viewed = viewed_images(old, items) if when != "between turns" else None
+        added = _viewed_payloads(old, items) if when != "between turns" else None
+        viewed = self._enrich_viewed(added) if added is not None else None
         extra = items[before:]
         append_view = (when == "mid-turn" and bool(extra) and items[:before] == old
                        and all(_image_message(item) for item in extra))
@@ -1137,6 +1147,26 @@ class Agent:
         self.observe("transcript_edit", when=when, before=before, after=len(items), bytes_before=bytes_before,
                      bytes_after=len(raw), tokens_before=t0 or None, tokens_after_est=t1, images_before=i0,
                      images_after=i1, viewed=viewed)
+
+    def _enrich_viewed(self, added: list[str]) -> list[dict[str, Any]]:
+        """Attach content-addressed blob digests and dimensions for viewed images so UIs can render them."""
+        workdir = Path(self.cfg.get("workdir") or "/app")
+        cap = self.cfg.get("image_max_bytes")
+        limit = min(cap, _images.MAX_BYTES) if type(cap) is int and cap > 0 else _images.MAX_BYTES
+        out: list[dict[str, Any]] = []
+        for raw in added:
+            info: dict[str, Any] = dict(image_size(raw))
+            stored = _images.store_viewed(self.h, raw, workdir, limit)
+            if stored is not None:
+                digest, data, mime = stored
+                info["kb"] = len(data) // 1024
+                info["blob"] = digest
+                info["mime"] = mime
+                dims = _images.image_dims(data)
+                if dims is not None:
+                    info["w"], info["h"] = dims
+            out.append(info)
+        return out
 
     def sync(self) -> bool:
         """Between turns: take up what another Freehand process did with this session since this one last saved it

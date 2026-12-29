@@ -44,7 +44,7 @@ from freehand import (__version__, attachments, connections, export, mcp, modeli
 from freehand.control import IMAGES_MAX, ControlError, Controller, history
 from freehand.html_preview import (HTML_FILES, HTMLPreviews, allowed_host, format_host, make_http_server,
                                    normalize_host, preferred_lan_ip)
-from freehand.runtime import auth, osutil, providers
+from freehand.runtime import auth, imagefiles, osutil, providers
 from freehand.runtime.agent import Resume, plan_signs
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -72,13 +72,14 @@ def themed(page: bytes) -> bytes:
 
 PING_S = 15.0                  # a comment line this often keeps an idle event stream open through proxies and sleeps
 TICKET_TTL_S = 1800.0          # a short-lived, path-scoped ticket for URLs that cannot carry an Authorization header
-TICKET_ROUTES = frozenset({"images", "queued-images", "file", "pdf", "events"})
+TICKET_ROUTES = frozenset({"images", "queued-images", "image-blobs", "file", "pdf", "events"})
 BODY_MAX = 64_000_000          # a message may carry a few images
 IMAGE_MAX = attachments.OUTPUT_MAX       # prepared attachments and local file previews
 FILES_MAX = 20000              # files looked through for an @ mention
 # what the page may change in config.json, and the values each takes (None: back to the default)
 MAX_LISTED = 60                                   # projects in the sidebar, and sessions sent for each, at first
 PICTURE = re.compile(r"\d{4}\.(png|jpg|gif|webp)")    # an image kept with a session (export.store_image)
+BLOB_DIGEST = re.compile(r"[0-9a-f]{64}")
 # the page's own slash commands: a command file or skill of the same name does not take their place
 PAGE_COMMANDS = ("new", "model", "effort", "prompt", "diff", "undo", "rewind", "context", "rename", "export", "copy",
                  "mcp", "skills", "login", "settings", "help", "pin", "archive", "add-dir", "remove-dir")
@@ -1209,6 +1210,16 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(404, "No such image.")
             kind = {"png": "image/png", "jpg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
             self.reply(200, path.read_bytes(), kind[path.suffix[1:]], {"Cache-Control": "private, max-age=86400"})
+        elif len(parts) == 5 and parts[:2] == ["api", "sessions"] and parts[3] == "image-blobs":
+            digest = parts[4]
+            home = hub.controller(parts[2]).dir
+            if not BLOB_DIGEST.fullmatch(digest):
+                raise ApiError(404, "No such image.")
+            data = imagefiles.read_blob(home, digest)
+            if data is None:
+                raise ApiError(404, "No such image.")
+            self.reply(200, data, imagefiles.image_mime(data),
+                       {"Cache-Control": "private, max-age=86400, immutable"})
         elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "file":
             data, kind = hub.controller(parts[2]).reply_image(query.get("path", ""), query.get("reply", ""))
             self.reply(200, data, kind, {"Cache-Control": "no-store"})

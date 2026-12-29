@@ -33,6 +33,102 @@ def image_mime(data: bytes) -> str:
     return ""
 
 
+def image_dims(data: bytes) -> tuple[int, int] | None:
+    """Return (width, height) from PNG, GIF, JPEG, or WEBP headers without decoding pixels."""
+    if data[:8] == b"\x89PNG\r\n\x1a\n" and len(data) >= 24:
+        w, h = int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+        return (w, h) if w > 0 and h > 0 else None
+    if data[:6] in (b"GIF87a", b"GIF89a") and len(data) >= 10:
+        w, h = int.from_bytes(data[6:8], "little"), int.from_bytes(data[8:10], "little")
+        return (w, h) if w > 0 and h > 0 else None
+    if data[:3] == b"\xff\xd8\xff":
+        i = 2
+        while i < len(data):
+            while i < len(data) and data[i] != 0xFF:
+                i += 1
+            while i < len(data) and data[i] == 0xFF:
+                i += 1
+            if i >= len(data):
+                break
+            marker = data[i]
+            i += 1
+            if marker in (0xD9, 0xDA) or i + 2 > len(data):
+                break
+            length = int.from_bytes(data[i:i + 2], "big")
+            if length < 2 or i + length > len(data):
+                break
+            if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC) and length >= 7:
+                h = int.from_bytes(data[i + 3:i + 5], "big")
+                w = int.from_bytes(data[i + 5:i + 7], "big")
+                return (w, h) if w > 0 and h > 0 else None
+            i += length
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP" and len(data) >= 25:
+        chunk = data[12:16]
+        if chunk == b"VP8X" and len(data) >= 30:
+            w = 1 + int.from_bytes(data[24:27], "little")
+            h = 1 + int.from_bytes(data[27:30], "little")
+            return (w, h) if w > 0 and h > 0 else None
+        if chunk == b"VP8L" and data[20] == 0x2F:
+            bits = int.from_bytes(data[21:25], "little")
+            w, h = (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1
+            return (w, h) if w > 0 and h > 0 else None
+        if chunk == b"VP8 " and len(data) >= 30 and data[23:26] == b"\x9d\x01\x2a":
+            w = int.from_bytes(data[26:28], "little") & 0x3FFF
+            h = int.from_bytes(data[28:30], "little") & 0x3FFF
+            return (w, h) if w > 0 and h > 0 else None
+    return None
+
+
+def blob_path(home: Path, digest: str) -> Path | None:
+    """Path to a content-addressed snapshot inside *home*/image-blobs, rejecting links and invalid names."""
+    folder = home / DIRECTORY
+    if not re.fullmatch("[0-9a-f]{64}", digest) or osutil.is_link(folder):
+        return None
+    target = folder / digest
+    if osutil.is_link(target) or not target.is_file():
+        return None
+    return target
+
+
+def read_blob(home: Path, digest: str, limit: int = MAX_BYTES) -> bytes | None:
+    """Read and integrity-check a stored image blob, returning None if missing, corrupt, or non-image."""
+    target = blob_path(home, digest)
+    if target is None:
+        return None
+    try:
+        data = _read(target, limit)
+    except (OSError, ValueError):
+        return None
+    if hashlib.sha256(data).hexdigest() != digest or not image_mime(data):
+        return None
+    return data
+
+
+def store_viewed(home: Path, payload: str, workdir: Path, limit: int = MAX_BYTES) -> tuple[str, bytes, str] | None:
+    """Ensure a viewed image payload has a snapshot in *home*/image-blobs. Returns (digest, data, mime) or None."""
+    if not isinstance(payload, str) or not payload:
+        return None
+    if payload.startswith(PREFIX):
+        digest = payload[len(PREFIX):]
+        data = read_blob(home, digest, limit)
+        return (digest, data, image_mime(data)) if data is not None else None
+    try:
+        if payload.startswith("data:image/") and ";base64," in payload:
+            raw = re.sub(r"\s+", "", payload.split(";base64,", 1)[1])
+            data = base64.b64decode(raw, validate=True)
+            if len(data) > limit or not _looks_complete(data):
+                return None
+        else:
+            drive = osutil.WINDOWS and re.match(r"^[A-Za-z]:[/\\]", payload)
+            if not drive and payload[:5].lower() != "file:" and re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", payload):
+                return None
+            data = local_data(payload, workdir, home, limit)
+        ref = _store(home, data)
+    except (OSError, ValueError, RuntimeError):
+        return None
+    return ref[len(PREFIX):], data, image_mime(data)
+
+
 def _complete_png(data: bytes) -> bool:
     # Check chunk boundaries and checksums without decompressing untrusted pixel data.
     if data[8:16] != b"\x00\x00\x00\x0dIHDR":

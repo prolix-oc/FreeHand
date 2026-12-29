@@ -12,6 +12,7 @@ import codecs
 import hashlib
 import json
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -89,9 +90,21 @@ def clip(text: str, limit: int = OUTPUT_MAX) -> str:
     return text[: limit // 2] + f"\n… {len(text) - limit:,} characters …\n" + text[-limit // 2:]
 
 
+BLOB_HEX = re.compile(r"[0-9a-f]{64}")
+
+
 def edit_event(data: dict[str, Any], you: bool) -> dict[str, Any]:
     if data.get("viewed"):
-        return {"type": "context_edit", "viewed": True, "note": ui.viewed_note(data["viewed"])}
+        viewed = data["viewed"]
+        images = [
+            {k: item[k] for k in ("blob", "w", "h", "kb", "mime") if k in item}
+            for item in viewed
+            if isinstance(item, dict) and isinstance(item.get("blob"), str) and BLOB_HEX.fullmatch(item["blob"])
+        ]
+        event: dict[str, Any] = {"type": "context_edit", "viewed": True, "note": ui.viewed_note(viewed)}
+        if images:
+            event["images"] = images
+        return event
     before, after = data.get("tokens_before"), data.get("tokens_after_est")
     return {"type": "context_edit", "you": you, "note": ui.edit_note(data),
             "tokens_before": before, "tokens_after": after}

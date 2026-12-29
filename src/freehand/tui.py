@@ -148,22 +148,39 @@ def _clip_fragments(frags: Fragments, width: int) -> Fragments:
     return out
 
 
-def hold_screen(app: Application[Any]) -> None:
+def hold_screen(app: Application[Any], log: ScreenLog | None = None) -> None:
     """Keep the alternate screen when `app` ends: the session's apps run one after another on one fixed screen,
     and the host leaves it once, at the end. Erasing goes to the top left by absolute position: after a resize the
     terminal may have moved the cursor, and prompt_toolkit's relative moves would then draw everything askew."""
     renderer = app.renderer
-    reset, render = renderer.reset, renderer.render
+    reset, render, clear = renderer.reset, renderer.render, renderer.clear
+    overlay = getattr(log, "overlay", None) if log is not None else None
 
     def render_unless_done(app: Any, layout: Any, is_done: bool = False) -> None:
         if is_done:                    # the "done" frame moves the cursor below the screen, which scrolls it a line
+            if overlay is not None:
+                overlay.clear(renderer.output, free=False)
             renderer.output.cursor_goto(0, 0)
             renderer.output.flush()
             return
+        if overlay is not None and overlay.needs_reset(log):
+            renderer.output.cursor_goto(0, 0)
+            renderer.output.erase_screen()
+            overlay.invalidate_placements()
+            reset(False, False)
         render(app, layout, is_done)
+        if overlay is not None:
+            overlay.sync(renderer.output, log)
+
+    def clear_with_overlay() -> None:
+        if overlay is not None:
+            overlay.invalidate_placements()
+        clear()
 
     def erase(leave_alternate_screen: bool = True) -> None:
         out = renderer.output
+        if overlay is not None:
+            overlay.clear(out, free=False)
         out.reset_attributes()
         out.cursor_goto(0, 0)
         out.erase_screen()
@@ -171,6 +188,7 @@ def hold_screen(app: Application[Any]) -> None:
         reset(False, False)
 
     renderer.render = render_unless_done  # type: ignore[method-assign]
+    renderer.clear = clear_with_overlay  # type: ignore[method-assign]
     renderer.reset = lambda _scroll=False, leave_alternate_screen=True: reset(_scroll, False)  # type: ignore[method-assign]
     renderer.erase = erase  # type: ignore[method-assign]
 
@@ -201,6 +219,7 @@ class ScreenLog:
         self.found: Pos | None = None          # the match moved to last
         self.marks: Callable[[], list[int]] = lambda: []   # the lines your messages start on (LogConsole)
         self._pressed = (0.0, (-1, -1))        # the last press, to tell a double click
+        self.overlay: Any = None               # optional native terminal image overlay (Kitty / iTerm2)
 
     # a file for rich's Console
     def write(self, text: str) -> int:
@@ -845,7 +864,7 @@ class InputArea:
                                mouse_support=Condition(lambda: log is not None and mouse_capture[0]),
                                editing_mode=EditingMode.VI if vim else EditingMode.EMACS)
         if log is not None:
-            hold_screen(self.app)
+            hold_screen(self.app, log)
 
             def copied(text: str) -> None:
                 copy_to_clipboard(text, self.app.output)
@@ -1834,7 +1853,7 @@ def _modal(parts: list[Any], kb: KeyBindings, *, style: Any, input: Any, output:
         mouse_support=Condition(lambda: log is not None and mouse_capture[0]), refresh_interval=refresh,
         input=input, output=output)
     if log is not None:
-        hold_screen(app)
+        hold_screen(app, log)
     app.ttimeoutlen = 0.05
     return app
 

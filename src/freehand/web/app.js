@@ -2218,7 +2218,28 @@ function showEvent(ev) {
       closeBlocks();
       endGroup();
       if (ev.viewed) {
-        add(el("div", "note viewed", `The model looked at ${ev.note}`));
+        const note = el("div", "note viewed");
+        note.append(el("span", "viewed-label", `The model looked at ${ev.note}`));
+        if (ev.images?.length && view.session) {
+          const pics = el("div", "pics");
+          for (const item of ev.images) {
+            if (!/^[0-9a-f]{64}$/.test(item.blob || "")) continue;
+            const img = el("img");
+            img.src = authURL(`/api/sessions/${view.session}/image-blobs/${item.blob}`);
+            img.alt = item.w && item.h ? `viewed image (${item.w}×${item.h})` : "viewed image";
+            img.loading = "lazy";
+            img.addEventListener("error", () => {
+              img.remove();
+              if (!pics.children.length) pics.remove();
+            }, { once: true });
+            pics.append(img);
+          }
+          if (pics.children.length) {
+            pics.addEventListener("click", viewPicture);
+            note.append(pics);
+          }
+        }
+        add(note);
       } else {
         const line = ev.you ? contextLine("You edited the context", ev.note)
           : contextLine("The model edited its context", ev.note, "own");
