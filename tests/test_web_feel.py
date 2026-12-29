@@ -237,14 +237,15 @@ def test_a_reply_flows_in_at_a_pace_a_person_can_read(page, tmp_path):
     page.eval("new Promise((done) => setTimeout(done, 300))")
     shown = page.eval("view.text.shown")
     assert 0 < shown < len(burst) / 2
-    assert page.eval("log.querySelector('.say.think')") is None
+    assert page.eval("Boolean(log.querySelector('.say.think'))")
     page.eval('showEvent({type: "block_end"}); true')
     reply = "[...log.querySelectorAll('.say:not(.think)')].pop()"
     assert page.eval(f"{reply}.dataset.raw") == burst        # copied in full even while it still flows
     assert page.eval(f"!{reply}.textContent.includes('THE END') && !{reply}.querySelector('.copy-all')")
     page.wait_for(f"!view.paced.size && {reply}.textContent.includes('THE END') && "
                   f"Boolean({reply}.querySelector('.copy-all'))", timeout=6)
-    assert page.eval("log.querySelector('.say.think')") is None
+    assert page.eval("log.querySelector('.say.think').textContent.includes('THE END') && "
+                     "!log.querySelector('.say.think .copy-all')")
 
     page.eval(f"""showEvent({{type: "model_call"}}); showEvent({{type: "text", delta: {json.dumps(burst)}}});
                  showEvent({{type: "turn_end", status: "interrupted"}}); true""")

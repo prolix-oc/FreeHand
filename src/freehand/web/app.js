@@ -88,7 +88,7 @@ const activityGlyph = () => {
 const desktop = window.freehandDesktop || null;
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
 const view = {
-  cwd: undefined, overview: null, session: null, state: null, stream: null, text: null, tool: null,
+  cwd: undefined, overview: null, session: null, state: null, stream: null, text: null, thought: null, tool: null,
   group: null, working: null, pendingRender: false, paced: new Set(), waiting: [], images: [], turnStart: 0,
   label: "", workDescription: "", filter: "",
   editing: null, popupItems: [], popupAt: 0, popupPick: null, drawer: null,
@@ -919,7 +919,15 @@ function paceFrame(now) {
   if (more) pace(); else pacedAt = 0;
 }
 
+function closeThought() {
+  if (!view.thought) return;
+  view.thought.node.dataset.raw = view.thought.raw;
+  closePaced(view.thought);
+  view.thought = null;
+}
+
 function closeBlocks() {
+  closeThought();
   if (view.text) {
     view.text.node.dataset.raw = view.text.raw;       // its copy button has it all while the rest flows in
     closePaced(view.text);
@@ -1300,6 +1308,8 @@ function rollbackCall() {
   // Nodes may already be closed and moved into a folded turn; retain their identities until the call succeeds.
   for (const node of view.callNodes || []) { clearTimeout(node._renderTimer); node.remove(); }
   view.callNodes = new Set();
+  if (view.thought) view.thought.node.remove();
+  view.thought = null;
   if (view.text) view.text.node.remove();
   view.text = null;
 }
@@ -1920,6 +1930,17 @@ function sayNode(text, cls = "say", turn) {
   node.replyTurn = turn;
   return fillSay(node, text);
 }
+function fillThought(node, text) {
+  renderMarkdown(node, text);
+  node.dataset.raw = text;
+  return node;
+}
+function thoughtNode(text) {
+  const node = el("div", "say think");
+  node.setAttribute("role", "note");
+  node.setAttribute("aria-label", freehandI18n.translate("The model's thinking"));
+  return fillThought(node, text);
+}
 
 function clockTime(ms) {
   const d = new Date(ms);
@@ -2119,6 +2140,7 @@ function showEvent(ev) {
       working("thinking");
       break;
     case "text":
+      closeThought();
       if (!view.text) {
         endGroup();
         const node = add(el("div", "say"));
@@ -2136,10 +2158,29 @@ function showEvent(ev) {
       add(sayNode(ev.text, ev.cut ? "say cut" : "say", ev.turn));
       break;
     case "reasoning":
+      if (!ev.delta) break;
+      if (!view.thought) {
+        if (!ev.delta.trim()) break;
+        if (view.text) closeBlocks();
+        endGroup();
+        const node = add(el("div", "say think"));
+        node.setAttribute("role", "note");
+        node.setAttribute("aria-label", freehandI18n.translate("The model's thinking"));
+        view.thought = paced(node, (raw) => renderMarkdown(node, raw), () => fillThought(node, node.dataset.raw));
+        view.callNodes?.add(node);
+        if (!view.replaying && !ev.buffered) freshly(node);
+      }
+      feed(view.thought, ev.delta, ev.buffered);
+      working("thinking");
+      break;
     case "thought":
-      // Work is described by tool titles; keep reasoning in session data, not in the conversation UI.
+      if (!ev.text || !ev.text.trim()) break;
+      closeBlocks();
+      endGroup();
+      add(thoughtNode(ev.text));
       break;
     case "block_end":
+      closeThought();
       // Providers can split one reply across text items, even inside a Markdown fence.
       // Finish the pacing, but let the next text item resume the same Markdown source and node.
       if (view.text) {
@@ -2416,8 +2457,9 @@ function withLinks(node, text) {
 
 function replay(history, busy, root) {
   if (root !== log) {
-    Object.assign(view, { retry: null, callNodes: new Set(), text: null, tool: null, group: null, editing: null,
-      workDescription: "", paced: new Set(), userMessages: new Set(), sent: [], clock: 0, asks: new Map() });
+    Object.assign(view, { retry: null, callNodes: new Set(), text: null, thought: null, tool: null, group: null,
+      editing: null, workDescription: "", paced: new Set(), userMessages: new Set(), sent: [], clock: 0,
+      asks: new Map() });
   }
   view.replayRoot = root;
   view.replaying = true;
@@ -4918,7 +4960,7 @@ function clearSession(loading = false, going = null) {
   clearTimeout(view.retryTimer);
   clearTimeout(view.retrySettle);
   Object.assign(view, { retry: null, callNodes: new Set(), session: null, stream: null, replayed: null,
-    text: null, tool: null, group: null, waiting: [],
+    text: null, thought: null, tool: null, group: null, waiting: [],
                        userMessages: new Set(), sent: [], workDescription: "", asks: new Map() });
   bringDraft();
   setWorking(false);

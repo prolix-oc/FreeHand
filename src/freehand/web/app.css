@@ -498,6 +498,11 @@ Q11.5 6.9 18.8 3.4 Q12.5 8.8 8.35 15.8 Q7.6 17 6.7 15.9 Z'/%3E%3C/svg%3E");
 .say hr { border: 0; border-top: 1px solid var(--hair); margin: 18px 0; }
 .say.finish { border-left: 2px solid var(--ok); padding-left: 14px; }
 /* what the model thought: read like what it says, a shade quieter */
+#log .say.think { font-size: var(--text-m); color: var(--muted); line-height: 1.55;
+                  border-left: 2px solid var(--hair); padding-left: 12px; }
+.say.think p { margin: 6px 0; }
+.say.think :is(h1, h2, h3, h4) { font-size: 1em; margin: 10px 0 4px; color: var(--soft); }
+.say.think .code { margin: 8px 0; }
 .say .copy-all { float: right; opacity: 0; font-size: var(--text-s); color: var(--faint); margin-left: 8px;
   padding: 0 4px; }
 .say .copy-all:hover { color: var(--ink); }
