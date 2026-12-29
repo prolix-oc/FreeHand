@@ -27,7 +27,7 @@ def test_live_reasoning_renders_without_overriding_status_regardless_of_old_pref
     assert "Reasoning title" in page.eval("document.querySelector('.say.think .think-body').textContent")
     assert page.eval("Boolean(document.querySelector('.say.think strong'))")
     assert "Checking setup." in page.eval("document.querySelector('.say.think .think-body').textContent")
-    assert page.eval("document.querySelector('.turn.live > summary').textContent").startswith("Working")
+    assert page.eval("document.querySelector('.turn.live > summary').textContent").startswith("Thinking")
 
     page.eval("show({type:'tool_start',name:'bash',args:{command:'pytest -q',description:'检查回归测试'}}); "
               "show({type:'tool_end',ok:true,status:'0.01s',output:'All tests passed'}); "

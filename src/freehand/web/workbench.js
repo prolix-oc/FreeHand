@@ -932,9 +932,8 @@
           : `${Math.floor(t / 3600)}:${pad(Math.floor(t / 60) % 60)}:${pad(t % 60)}`;
       };
       const doingText = (d) => !d ? tr("Working in another window")
-        : { thinking: tr("Working"), writing: tr("Writing a reply"),
-          retrying: tr("Retrying…"), compacting: tr("Compacting the context…"),
-          tool: tr("Using $1…", d.text) }[d.kind] || d.text || tr("Working…");
+        : { thinking: "Thinking", writing: tr("Writing"),
+          retrying: tr("Retrying…"), compacting: tr("Compacting the context…") }[d.kind] || tr("Working");
       const statusText = (s) => ({ replied: tr("Done"), error: tr("Failed"),
         failed: tr("Failed"), interrupted: tr("Interrupted") })[s.status]
         || (s.status ? s.status.replace(/_/g, " ") : tr("Idle"));
@@ -1033,14 +1032,10 @@
           const count = s.question_count === 1 ? tr("1 question") : tr("$1 questions", s.question_count);
           side.replaceChildren(count, icon("chev"));
         } else if (s.busy) {
-          // what the conversation's own live line says: its latest step's description, kept while the model
-          // thinks between steps; a command only when its step has none, as the conversation shows it
-          const d = s.doing, raw = d?.kind === "command" && !d.label;
-          const liveText = d?.label || s.last_turn?.text || doingText(d);
-          now.className = "act-now" + (raw ? " cmd" : "");
-          now.replaceChildren(...(raw ? [icon("prompt"), el("code", "", d.text)]
-            : [el("span", "shimmer", liveText)]));
-          now.title = raw ? d.text : liveText || "";
+          const label = s.doing?.label;
+          now.className = "act-now";
+          now.replaceChildren(el("span", label ? "shimmer model-status" : "shimmer", label || doingText(s.doing)));
+          now.title = label || "";
           card.dataset.since = String(s.since || s.updated);
           side.replaceChildren(el("span", "act-clock", clock(Number(card.dataset.since))));
         } else {
@@ -1456,12 +1451,15 @@
       const state = (p) => p.credential?.ready ? ["ok", tr("Ready")]
         : signs(p) || p.config.auth === "google" ? ["warn", tr("Needs you to sign in")]
           : ["warn", tr("Needs an API key")];
-      const save = async (p, change, key = null) => {
-        await post("connection", { id: p.id, name: p.name, config: { ...p.config, ...change }, key });
+      const refreshConnections = async () => {
         await loadOverview();
         if (!view.session) { view.models = null; drawModel(); }
         data = await request("connections");
         if (active(body)) draw();
+      };
+      const save = async (p, change, key = null) => {
+        await post("connection", { id: p.id, name: p.name, config: { ...p.config, ...change }, key });
+        await refreshConnections();
       };
       const draw = () => {
         // Cancel and Other services replace the form without closing the Settings panel.
@@ -1557,14 +1555,12 @@
             return sub("GitHub Copilot", p.credential?.ready
               ? tr("Signed in with your Copilot subscription.")
               : tr("Requires the optional official SDK; uses your Copilot subscription."),
-            button(tr("Sign in with GitHub"), () => signIn(() => request("connections")
-              .then((d) => { data = d; if (active(body)) draw(); }), "copilot"), "ink"));
+            button(tr("Sign in with GitHub"), () => signIn(refreshConnections, "copilot"), "ink"));
           }
           if (signs(p)) {
             if (p.credential?.ready) return sub(tr("ChatGPT"), tr("Signed in with your ChatGPT plan."));
             return sub(tr("ChatGPT"), tr("Sign in with your ChatGPT plan to use it."),
-              button(tr("Sign in with ChatGPT"),
-              () => signIn(() => request("connections").then((d) => { data = d; if (active(body)) draw(); })), "ink"));
+              button(tr("Sign in with ChatGPT"), () => signIn(refreshConnections), "ink"));
           }
           // Vertex AI: Google's own tools keep the sign-in; there is no key to paste here
           if (p.config.auth === "google") return sub(tr("Google Cloud sign-in"),
@@ -1998,6 +1994,8 @@
       };
       // SDK startup can take time on first use; keep polling until the device code is ready.
       const signIn = async (then, service = "chatgpt", agreed = false) => {
+        // The action may be at the bottom of a scrolled page. Reveal each new message without moving focus.
+        const reveal = (node) => { if (active(node)) node.scrollIntoView({ block: "nearest" }); };
         let signin;
         const version = ++signInVersion;
         const current = () => version === signInVersion && active(body);
@@ -2010,6 +2008,7 @@
           notice.append(text(error.message, "wb-error"));
           notice.setAttribute("role", "alert");
           body.prepend(notice);
+          reveal(notice);
           return;
         }
         if (!current()) return;
@@ -2036,6 +2035,7 @@
         const notice = el("div", "card signin-notice", tr("Starting sign-in…"));
         notice.setAttribute("role", "status");
         body.prepend(notice);
+        reveal(notice);
         try {
           for (let i = 0; i < 400 && current(); i++) {
             if (signin?.error) throw new Error(signin.error);
@@ -2047,6 +2047,7 @@
               notice.replaceChildren(text(signin.code
                 ? tr("Enter code $1 on GitHub.", signin.code)
                 : tr("Finish signing in in your browser.")), link);
+              reveal(notice);
             }
             if (signin?.done) { await then(); notice.remove(); return; }
             await new Promise((r) => setTimeout(r, 1500));
@@ -2063,6 +2064,7 @@
         } catch (error) {
           if (current()) notice.replaceChildren(text(error.message, "wb-error"));
           notice.setAttribute("role", "alert");
+          reveal(notice);
         }
       };
       draw();
