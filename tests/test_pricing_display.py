@@ -141,3 +141,82 @@ def test_plan_sign_in_cost_is_labelled_as_api_equivalent(tmp_path):
     assert "≈$0.42 at API prices" in ui.status_text(agent)
     agent.meta["auth"] = "api_key"
     assert "· $0.42" in ui.status_text(agent) and "API prices" not in ui.status_text(agent)
+
+def test_usage_state_tracks_caching_and_total_cost_across_calls_and_model_switches(tmp_path):
+    mod = load_runtime(tmp_path / "s")
+    agent = mod.Agent(tmp_path / "s")
+    agent.cfg.update(model="claude-sonnet-4-6", context_window=200_000)
+    # Call 1: 2k plain ($3/M), 0 read, 18k write ($3.75/M), 500 out ($15/M)
+    agent.account({"usage": usage(20_000, cached=0, written=18_000, out=500)})
+    # Call 2: switch to claude-haiku-4-5 ($1/M in, $0.10/M read, $1.25/M write, $5/M out)
+    agent.cfg["model"] = "claude-haiku-4-5"
+    agent.account({"usage": usage(25_000, cached=18_000, written=5_000, out=1_000)})
+
+    u = ui.usage_state(agent)
+    expected_in = 2_000 * 3e-6 + 2_000 * 1e-6
+    expected_read = 18_000 * 0.10e-6
+    expected_write = 18_000 * 3.75e-6 + 5_000 * 1.25e-6
+    expected_out = 500 * 15e-6 + 1_000 * 5e-6
+    assert u["cost_known"] is True
+    assert u["input_cost_usd"] == pytest.approx(expected_in)
+    assert u["cache_read_cost_usd"] == pytest.approx(expected_read)
+    assert u["cache_write_cost_usd"] == pytest.approx(expected_write)
+    assert u["cache_cost_usd"] == pytest.approx(expected_read + expected_write)
+    assert u["output_cost_usd"] == pytest.approx(expected_out)
+    assert u["cost_usd"] == pytest.approx(expected_in + expected_read + expected_write + expected_out)
+
+
+def test_usage_state_handles_keepalive_legacy_sessions_and_unknown_pricing(tmp_path):
+    mod = load_runtime(tmp_path / "s")
+    agent = mod.Agent(tmp_path / "s")
+    events = []
+    agent.observer = lambda kind, data: events.append(kind)
+    agent.cfg.update(model="gpt-6.1-sol", context_window=400_000)
+    agent.account({"usage": usage(100_000, cached=80_000, written=15_000, out=2_000)})
+    agent._last_cache_tokens = 80_000
+    agent.account({"usage": usage(80_000, cached=80_000, written=0, out=0)}, keepalive=True)
+    assert events == ["usage", "usage"]
+    u = ui.usage_state(agent)
+    assert u["cache_keepalives"] == 1
+    assert u["cache_keepalive_cost_usd"] == pytest.approx(80_000 * 0.1e-6)
+    assert u["cache_read_cost_usd"] == pytest.approx(160_000 * 0.1e-6)
+    assert u["cache_write_cost_usd"] == pytest.approx(15_000 * 2.5e-6)
+    assert u["cache_cost_usd"] == pytest.approx(160_000 * 0.1e-6 + 15_000 * 2.5e-6)
+
+    # Legacy session saved before per-bucket costs were recorded: falls back to estimating from model rates.
+    legacy = mod.Agent(tmp_path / "legacy")
+    legacy.cfg.update(model="gpt-6.1-sol", context_window=400_000)
+    legacy.meta.update(input_tokens=100_000, cached_tokens=80_000, cache_write_tokens=15_000, output_tokens=2_000,
+                       last_context_tokens=100_000, cost_usd=0.0755, cost_known=True)
+    lu = ui.usage_state(legacy)
+    assert lu["cache_read_cost_usd"] == pytest.approx(80_000 * 0.1e-6)
+    assert lu["cache_write_cost_usd"] == pytest.approx(15_000 * 2.5e-6)
+    assert lu["cache_cost_usd"] == pytest.approx(80_000 * 0.1e-6 + 15_000 * 2.5e-6)
+
+    # Opaque provider-reported cost without per-token rates: total is known, breakdown is omitted.
+    opaque = mod.Agent(tmp_path / "opaque")
+    opaque.cfg.update(model="unknown-gateway-model")
+    opaque.account({"usage": {**usage(10_000, cached=5_000, out=200), "cost_usd": 0.12}})
+    ou = ui.usage_state(opaque)
+    assert ou["cost_known"] is True and ou["cost_usd"] == pytest.approx(0.12)
+    assert ou["cache_cost_usd"] is None
+
+    # Completely unpriced model: cost_known is False and all cost fields are None.
+    unpriced = mod.Agent(tmp_path / "unpriced")
+    unpriced.cfg.update(model="unknown-gateway-model")
+    unpriced.account({"usage": usage(10_000, cached=6_000, out=200)})
+    uu = ui.usage_state(unpriced)
+    assert uu["cost_known"] is False and uu["cost_usd"] is None and uu["cache_cost_usd"] is None
+    assert uu["cached_tokens"] == 6_000
+
+    # Gemini /v1beta model caching cost breakdown (e.g. gemini-4-neon: $3/M in, $0.15/M cached, $15/M out).
+    gem = mod.Agent(tmp_path / "gemini")
+    gem.cfg.update(provider="gemini", model="gemini-4-neon", context_window=1_048_576)
+    gem.account({"usage": usage(100_000, cached=80_000, written=0, out=2_000)})
+    gu = ui.usage_state(gem)
+    assert gu["cost_known"] is True
+    assert gu["input_cost_usd"] == pytest.approx(20_000 * 3e-6)
+    assert gu["cache_read_cost_usd"] == pytest.approx(80_000 * 0.15e-6)
+    assert gu["cache_cost_usd"] == pytest.approx(80_000 * 0.15e-6)
+    assert gu["output_cost_usd"] == pytest.approx(2_000 * 15e-6)
+    assert gu["cost_usd"] == pytest.approx(20_000 * 3e-6 + 80_000 * 0.15e-6 + 2_000 * 15e-6)

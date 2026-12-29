@@ -478,6 +478,14 @@ async function copy(text, said = "copied", button = null) {
 
 const tokens = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(n >= 1e5 ? 0 : 1)}K`
   : String(n || 0);
+const formatUsd = (n, approx = false, partial = false) => {
+  if (n == null || Number.isNaN(n)) return "";
+  const prefix = approx ? "≈" : "", suffix = partial ? "+" : "";
+  if (n > 0 && n < 0.01) return `${prefix}<$0.01${suffix}`;
+  return `${prefix}$${Number(n).toLocaleString(undefined, {
+    minimumFractionDigits: 2, maximumFractionDigits: 2,
+  })}${suffix}`;
+};
 const short = (path) => path === null ? "No project" : view.overview && path.startsWith(view.overview.home)
   ? "~" + path.slice(view.overview.home.length) : path;
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -598,6 +606,7 @@ function popMenu(anchor, rows, cls = "", point = null) {
   const pop = el("div", `pop ${cls}`.trim());
   for (const row of rows) {
     if (row === "-") { pop.append(el("hr")); continue; }
+    if (row instanceof Node) { pop.append(row); continue; }
     if (typeof row === "string") { pop.append(el("div", "sub", row)); continue; }
     // a fifth value makes the row one of a choice: every menu marks the chosen one the same way, a tick at its end
     const [label, action, cls, shortcut, chosen] = row;
@@ -2274,7 +2283,7 @@ function showEvent(ev) {
           context_window: ev.usage.self?.context_window ?? view.state.context_window,
           model_calls: ev.usage.self?.model_calls ?? view.state.model_calls,
         };
-        drawMeter();
+        drawContextMeter();
       }
       view.callNodes = new Set();
       closeBlocks();
@@ -2324,6 +2333,9 @@ function showEvent(ev) {
     case "compaction_start":
       closeBlocks();
       add(el("div", "note", "Compacting context…"));
+      break;
+    case "usage":
+      if (!view.replaying && ev.state) setState(ev.state);
       break;
     case "compaction":
       closeBlocks();
@@ -3492,6 +3504,7 @@ function setState(state) {
   setWorking(busy);
   $("composer").classList.toggle("busy", busy);
   drawProjectName();
+  drawContextMeter();
   drawPrompt();
   drawModel();
   $("more").disabled = !state;
@@ -3689,6 +3702,271 @@ async function drawService(name, fresh = false) {
   } catch { /* the name stays; a ring that cannot be read is not drawn */ } finally { serviceLimits.asking = false; }
 }
 
+const formatCost = (u, { showZero = false } = {}) => {
+  if (!u) return "";
+  if (u.cost_known === false && !u.any_priced) return "";
+  const v = Number(u.cost_usd || 0);
+  if (!showZero && !u.any_priced && !v) return "";
+  const prefix = (u.plan || u.cost_approx) ? "≈" : "";
+  const suffix = u.cost_known === false ? "+" : "";
+  if (v > 0 && v < 0.01) return `${prefix}$${v.toFixed(4)}${suffix}`;
+  return `${prefix}$${v.toFixed(2)}${suffix}`;
+};
+
+const sessionUsage = (st) => {
+  if (!st) return null;
+  if (st.usage && st.usage.self && st.usage.total) return st.usage;
+  const flat = st.usage && typeof st.usage === "object" ? st.usage : {};
+  const own = {
+    input_tokens: flat.input_tokens || st.input_tokens || 0,
+    cached_tokens: flat.cached_tokens || st.cached_tokens || 0,
+    cache_write_tokens: flat.cache_write_tokens || 0,
+    output_tokens: flat.output_tokens || st.output_tokens || 0,
+    reasoning_tokens: flat.reasoning_tokens || st.reasoning_tokens || 0,
+    context_tokens: st.context_tokens || 0,
+    context_cached_tokens: st.context_cached_tokens || 0,
+    context_cache_write_tokens: 0,
+    context_window: st.context_window || null,
+    cost_usd: flat.cost_usd ?? 0,
+    cost_known: flat.cost_known !== undefined ? flat.cost_known : Boolean(st.cost),
+    any_priced: flat.cost_usd != null || Boolean(st.cost),
+    plan: Boolean(flat.cost_approx) || String(st.cost || "").startsWith("≈"),
+    cost_approx: Boolean(flat.cost_approx) || String(st.cost || "").startsWith("≈"),
+    cost_breakdown_known: flat.cache_cost_usd != null ? true : null,
+    cache_cost_usd: flat.cache_cost_usd ?? null,
+    cache_read_cost_usd: flat.cache_read_cost_usd ?? null,
+    cache_write_cost_usd: flat.cache_write_cost_usd ?? null,
+    input_cost_usd: flat.input_cost_usd ?? null,
+    output_cost_usd: flat.output_cost_usd ?? null,
+    cache_keepalives: flat.cache_keepalives || 0,
+    cache_keepalive_cost_usd: flat.cache_keepalive_cost_usd || 0,
+    model_calls: st.model_calls || 0,
+  };
+  return {
+    self: own,
+    subagents: {
+      input_tokens: 0, cached_tokens: 0, cache_write_tokens: 0, output_tokens: 0, reasoning_tokens: 0,
+      context_tokens: 0, context_cached_tokens: 0, context_cache_write_tokens: 0,
+      context_window: null, cost_usd: 0, cost_known: true,
+      any_priced: false, plan: false, cost_approx: false, cost_breakdown_known: null,
+      cache_cost_usd: null, cache_read_cost_usd: null, cache_write_cost_usd: null,
+      input_cost_usd: null, output_cost_usd: null, cache_keepalives: 0, cache_keepalive_cost_usd: 0,
+      model_calls: 0, count: 0, running: 0,
+    },
+    total: own,
+  };
+};
+
+let contextScope = recall("freehand.contextScope", "total");
+let contextRefreshTimer = 0;
+
+function refreshContextDrawer() {
+  if (view.drawer !== "context" || !view.session) return;
+  clearTimeout(contextRefreshTimer);
+  contextRefreshTimer = setTimeout(() => {
+    if (view.drawer === "context" && view.session) void showContext({ silent: true });
+  }, 150);
+}
+
+function contextMetrics(st) {
+  const usage = sessionUsage(st);
+  const selfU = usage?.self || {};
+  const subU = usage?.subagents || { count: 0, running: 0 };
+  const totU = usage?.total || selfU;
+  const hasSubs = (subU.count || 0) > 0;
+  const u = (hasSubs && contextScope === "self") ? selfU : totU;
+  const ctxTokens = selfU.context_tokens || st?.context_tokens || 0;
+  const ctxCached = Math.min(selfU.context_cached_tokens ?? st?.context_cached_tokens ?? 0, ctxTokens);
+  const ctxFresh = Math.max(ctxTokens - ctxCached, 0);
+  const ctxWindow = selfU.context_window || st?.context_window || 0;
+  const share = st?.context_share != null ? st.context_share
+    : (ctxWindow && ctxTokens ? Math.min(1, ctxTokens / ctxWindow) : 0);
+  const pct = ctxWindow ? Math.round(share * 100) : null;
+  const cachedOfCtxPct = ctxTokens > 0 ? Math.round(100 * ctxCached / ctxTokens) : 0;
+  const barTone = pct !== null && pct >= 85 ? " full" : pct !== null && pct >= 65 ? " high" : "";
+  const barDenom = ctxWindow || ctxTokens;
+  const cachedBarPct = barDenom > 0 ? Math.min(100, (ctxCached / barDenom) * 100) : 0;
+  const freshBarPct = barDenom > 0 ? Math.min(100 - cachedBarPct, (ctxFresh / barDenom) * 100) : 0;
+  const inp = u.input_tokens || 0, cached = u.cached_tokens || 0, written = u.cache_write_tokens || 0;
+  const out = u.output_tokens || 0, plain = Math.max(inp - cached - written, 0);
+  const approx = Boolean(u.cost_approx || u.plan), costKnown = u.cost_known !== false;
+  const anyPriced = Boolean(u.any_priced), partial = !costKnown && anyPriced;
+  const totalCost = (!costKnown && !anyPriced) ? ""
+    : (anyPriced || u.cost_usd > 0) ? formatUsd(u.cost_usd, approx, partial) : (st?.cost || "");
+  const cacheCost = u.cache_cost_usd != null ? formatUsd(u.cache_cost_usd, approx, partial) : "";
+  const readCost = u.cache_read_cost_usd != null ? formatUsd(u.cache_read_cost_usd, approx, partial) : "";
+  const writeCost = u.cache_write_cost_usd != null ? formatUsd(u.cache_write_cost_usd, approx, partial) : "";
+  const inputCost = u.input_cost_usd != null ? formatUsd(u.input_cost_usd, approx, partial) : "";
+  const outputCost = u.output_cost_usd != null ? formatUsd(u.output_cost_usd, approx, partial) : "";
+  const keepalives = u.cache_keepalives || 0;
+  const keepaliveCost = keepalives > 0 && (costKnown || anyPriced)
+    ? formatUsd(u.cache_keepalive_cost_usd || 0, approx, partial) : "";
+  const cachePct = inp > 0 && cached > 0 ? Math.round(100 * cached / inp) : null;
+  return {
+    u, selfU, subU, totU, hasSubs, ctxTokens, ctxCached, ctxFresh, ctxWindow, share, pct, cachedOfCtxPct,
+    barTone, cachedBarPct, freshBarPct, inp, cached, written, out, plain, approx, costKnown, anyPriced, partial,
+    totalCost, cacheCost, readCost, writeCost, inputCost, outputCost, keepalives, keepaliveCost, cachePct,
+  };
+}
+
+function buildContextSummary(st) {
+  const m = contextMetrics(st);
+  const box = el("div", "ctx-summary");
+  const head = el("div", "ctx-head");
+  const ctxVal = m.ctxWindow ? `${tokens(m.ctxTokens)} / ${tokens(m.ctxWindow)} (${m.pct}%)`
+    : `${tokens(m.ctxTokens)} tokens`;
+  head.append(el("span", "ctx-label", "Context"), el("span", "ctx-value", ctxVal));
+  box.append(head);
+  if (m.ctxWindow || m.ctxTokens > 0) {
+    const bar = el("div", "ctx-bar" + m.barTone);
+    const segC = el("i", "cached"), segF = el("i", "fresh");
+    segC.style.width = `${m.cachedBarPct.toFixed(2)}%`;
+    segF.style.width = `${m.freshBarPct.toFixed(2)}%`;
+    bar.append(segC, segF);
+    box.append(bar);
+    const legend = el("div", "ctx-legend");
+    const addLegend = (cls, text) => {
+      const item = el("span");
+      item.append(el("i", `ctx-swatch ${cls}`), text);
+      legend.append(item);
+    };
+    if (m.ctxCached > 0) addLegend("cached", `Cached ${tokens(m.ctxCached)} (${m.cachedOfCtxPct}%)`);
+    if (m.ctxFresh > 0 || !m.ctxCached) addLegend(`fresh${m.barTone}`, `Uncached ${tokens(m.ctxFresh)}`);
+    if (m.ctxWindow > m.ctxTokens) addLegend("free", `Free ${tokens(m.ctxWindow - m.ctxTokens)}`);
+    box.append(legend);
+  }
+  const rows = el("div", "ctx-rows");
+  const row = (label, value, cls = "", meta = "") => {
+    const r = el("div", `ctx-row ${cls}`.trim());
+    const left = el("span", "ctx-k", label);
+    if (meta) left.append(el("span", "ctx-meta", meta));
+    r.append(left, el("span", "ctx-v", value));
+    rows.append(r);
+  };
+  if (m.inp > 0 || m.totalCost || m.hasSubs) {
+    if (m.totalCost) row("Total cost", m.totalCost, "primary");
+    if (m.cacheCost) {
+      row("Caching cost", m.cacheCost, "primary", m.cachePct != null ? `${m.cachePct}% cached` : "");
+      if (m.cached > 0 || (m.u.cache_read_cost_usd || 0) > 0) {
+        row("Cache reads", `${tokens(m.cached)} · ${m.readCost}`, "detail");
+      }
+      if (m.written > 0 || (m.u.cache_write_cost_usd || 0) > 0) {
+        row("Cache writes", `${tokens(m.written)} · ${m.writeCost}`, "detail");
+      }
+      if (m.keepalives > 0) {
+        const kaLabel = m.keepalives === 1 ? "1 refresh" : `${m.keepalives} refreshes`;
+        row("Keep-alive", `${kaLabel} · ${m.keepaliveCost}`, "detail");
+      }
+    } else if (m.cached > 0) {
+      row("Cached input", `${tokens(m.cached)} (${m.cachePct}%)`);
+      if (m.written > 0) row("Cache writes", tokens(m.written), "detail");
+    }
+    if (m.plain > 0 || (m.u.input_cost_usd || 0) > 0) {
+      row("Uncached input", m.inputCost ? `${tokens(m.plain)} · ${m.inputCost}` : tokens(m.plain));
+    }
+    if (m.out > 0 || (m.u.output_cost_usd || 0) > 0) {
+      row("Output", m.outputCost ? `${tokens(m.out)} · ${m.outputCost}` : tokens(m.out));
+    }
+    if (m.hasSubs) {
+      rows.append(el("div", "ctx-rule"));
+      const selfCost = formatCost(m.selfU, { showZero: m.selfU.any_priced }) || st.cost || "—";
+      const selfTok = `${tokens(m.selfU.input_tokens)} in · ${tokens(m.selfU.output_tokens)} out`;
+      row("This session", `${selfTok}${selfCost !== "—" ? ` · ${selfCost}` : ""}`, "detail");
+      const subCost = formatCost(m.subU, { showZero: m.subU.any_priced })
+        || (m.subU.cost_known === false ? "unpriced" : "—");
+      const subTok = `${tokens(m.subU.input_tokens)} in · ${tokens(m.subU.output_tokens)} out`;
+      row(`Subagents (${m.subU.count})`, `${subTok}${subCost !== "—" ? ` · ${subCost}` : ""}`, "detail");
+      const totCost = formatCost(m.totU, { showZero: m.totU.any_priced }) || "—";
+      const totTok = `${tokens(m.totU.input_tokens)} in · ${tokens(m.totU.output_tokens)} out`;
+      row("Combined total", `${totTok}${totCost !== "—" ? ` · ${totCost}` : ""}`);
+    }
+    box.append(rows);
+    if (!m.costKnown && !m.anyPriced && m.inp > 0) {
+      box.append(el("div", "ctx-note", "Pricing unavailable for this model"));
+    } else if (m.partial) {
+      box.append(el("div", "ctx-note", "Partial (unpriced model included)"));
+    } else if (m.approx && m.totalCost) {
+      box.append(el("div", "ctx-note", "Estimated at API prices"));
+    }
+  } else {
+    box.append(el("div", "ctx-note", "No usage in this conversation yet"));
+  }
+  return box;
+}
+
+function drawContextMeter() {
+  const chip = $("context-meter");
+  if (!chip) return;
+  const st = view.state;
+  if (!view.session || !st) {
+    chip.hidden = true;
+    chip.dataset.drawn = "";
+    return;
+  }
+  chip.hidden = false;
+  const m = contextMetrics(st);
+  const sig = JSON.stringify([m.ctxTokens, m.ctxCached, m.ctxWindow, m.pct, m.barTone, m.cacheCost, m.cachePct,
+    m.totalCost, m.readCost, m.writeCost, m.costKnown, m.anyPriced, m.approx, m.subU.count, m.subU.running,
+    contextScope]);
+  if (chip.dataset.drawn !== sig) {
+    chip.dataset.drawn = sig;
+    const bar = el("span", "meter-bar" + m.barTone);
+    const segC = el("i", "cached"), segF = el("i", "fresh");
+    segC.style.setProperty("--cached", m.cachedBarPct.toFixed(2));
+    segF.style.setProperty("--fresh", m.freshBarPct.toFixed(2));
+    bar.append(segC, segF);
+    bar.setAttribute("aria-hidden", "true");
+    const ctxSpan = el("span", "ctx-tokens");
+    if (m.ctxWindow) ctxSpan.append(tokens(m.ctxTokens), el("span", "ctx-window", ` / ${tokens(m.ctxWindow)}`));
+    else if (m.ctxTokens > 0) ctxSpan.textContent = `${tokens(m.ctxTokens)} tok`;
+    else ctxSpan.textContent = "Context";
+    const parts = [bar, ctxSpan];
+    if (m.cacheCost) {
+      const sep = el("span", "ctx-sep ctx-sep-cache", "·");
+      sep.setAttribute("aria-hidden", "true");
+      parts.push(sep, el("span", "ctx-cache", `cache ${m.cacheCost}`));
+    } else if (!m.totalCost && m.cachePct != null) {
+      const sep = el("span", "ctx-sep ctx-sep-cache", "·");
+      sep.setAttribute("aria-hidden", "true");
+      parts.push(sep, el("span", "ctx-cache", `${m.cachePct}% cached`));
+    }
+    if (m.totalCost) {
+      const sep = el("span", "ctx-sep ctx-sep-total", "·");
+      sep.setAttribute("aria-hidden", "true");
+      parts.push(sep, el("span", "ctx-total", m.totalCost));
+    }
+    if (m.hasSubs) {
+      const subTag = m.subU.running > 0 ? `+${m.subU.running}/${m.subU.count} sub` : `+${m.subU.count} sub`;
+      parts.push(el("span", "meter-sub", subTag));
+    }
+    chip.replaceChildren(...parts);
+    const tip = [
+      m.ctxWindow ? `Context: ${tokens(m.ctxTokens)} / ${tokens(m.ctxWindow)} tokens (${m.pct}%)`
+        : `Context: ${tokens(m.ctxTokens)} tokens`,
+      m.cacheCost ? `Caching cost: ${m.cacheCost}`
+        + (m.cachePct != null ? ` (${m.cachePct}% cached)` : "")
+        : (m.cachePct != null ? `${m.cachePct}% cached` : ""),
+      m.totalCost ? `Total cost: ${m.totalCost}` : "",
+      m.hasSubs ? `Subagents: ${m.subU.count}` : "",
+      "Context and pricing",
+    ].filter(Boolean).join("\n");
+    chip.title = tip;
+    chip.setAttribute("aria-label", tip.replace(/\n/g, ", "));
+  }
+  const openSummary = document.querySelector(".pop.context-menu .ctx-summary");
+  if (openSummary) openSummary.replaceWith(buildContextSummary(st));
+}
+
+function openContextMenu() {
+  if (!view.session || !view.state) return;
+  popMenu($("context-meter"), [
+    buildContextSummary(view.state),
+    "-",
+    ["Look inside the model's context", () => showContext()],
+    ["Usage & spending…", () => openSettings("usage")],
+  ], "context-menu");
+}
+
 function drawModel() {
   const from = view.state || (view.overview && view.overview.ready ? view.overview : {});
   const chip = $("model");
@@ -3798,180 +4076,6 @@ function drawPrompt() {
     : `System prompt: ${current.label} (default for new conversations)`;
 }
 
-const formatCost = (u, { showZero = false } = {}) => {
-  if (!u) return "";
-  if (u.cost_known === false && !u.any_priced) return "";
-  const v = Number(u.cost_usd || 0);
-  if (!showZero && !u.any_priced && !v) return "";
-  const prefix = u.plan ? "≈" : "";
-  const suffix = u.cost_known === false ? "+" : "";
-  if (v > 0 && v < 0.01) return `${prefix}$${v.toFixed(4)}${suffix}`;
-  return `${prefix}$${v.toFixed(2)}${suffix}`;
-};
-
-const sessionUsage = (st) => {
-  if (!st) return null;
-  if (st.usage && st.usage.self && st.usage.total) return st.usage;
-  const own = {
-    input_tokens: st.input_tokens || 0,
-    cached_tokens: st.cached_tokens || 0,
-    output_tokens: st.output_tokens || 0,
-    reasoning_tokens: st.reasoning_tokens || 0,
-    context_tokens: st.context_tokens || 0,
-    context_cached_tokens: st.context_cached_tokens || 0,
-    context_cache_write_tokens: 0,
-    context_window: st.context_window || null,
-    cost_usd: 0,
-    cost_known: Boolean(st.cost),
-    any_priced: Boolean(st.cost),
-    plan: String(st.cost || "").startsWith("≈"),
-    model_calls: st.model_calls || 0,
-  };
-  return {
-    self: own,
-    subagents: {
-      input_tokens: 0, cached_tokens: 0, cache_write_tokens: 0, output_tokens: 0, reasoning_tokens: 0,
-      context_tokens: 0, context_cached_tokens: 0, context_cache_write_tokens: 0,
-      context_window: null, cost_usd: 0, cost_known: true,
-      any_priced: false, plan: false, model_calls: 0, count: 0, running: 0,
-    },
-    total: own,
-  };
-};
-
-let contextScope = recall("freehand.contextScope", "total");
-let contextRefreshTimer = 0;
-
-function refreshContextDrawer() {
-  if (view.drawer !== "context" || !view.session) return;
-  clearTimeout(contextRefreshTimer);
-  contextRefreshTimer = setTimeout(() => {
-    if (view.drawer === "context" && view.session) void showContext({ silent: true });
-  }, 150);
-}
-
-function drawMeter() {
-  const wrap = $("meter-wrap"), btn = $("meter"), card = $("meter-card");
-  if (!wrap || !btn || !card) return;
-  const st = view.state;
-  if (!view.session || !st) {
-    wrap.classList.remove("open");
-    wrap.hidden = true;
-    card.hidden = true;
-    return;
-  }
-  const usage = sessionUsage(st);
-  const selfU = usage.self, subU = usage.subagents, totU = usage.total;
-  const hasSubs = (subU.count || 0) > 0;
-  const ctxUsed = selfU.context_tokens || st.context_tokens || 0;
-  const ctxCached = Math.min(selfU.context_cached_tokens ?? st.context_cached_tokens ?? 0, ctxUsed);
-  const ctxFresh = Math.max(ctxUsed - ctxCached, 0);
-  const ctxWin = selfU.context_window || st.context_window || 0;
-  const share = ctxWin && ctxUsed ? Math.min(1, ctxUsed / ctxWin) : null;
-  const pct = share !== null ? Math.round(share * 100) : null;
-  const cachedOfCtxPct = ctxUsed > 0 ? Math.round(100 * ctxCached / ctxUsed) : 0;
-  const barTone = pct !== null && pct >= 85 ? " full" : pct !== null && pct >= 65 ? " high" : "";
-  const barDenom = ctxWin || ctxUsed;
-  const cachedBarPct = barDenom > 0 ? Math.min(100, (ctxCached / barDenom) * 100) : 0;
-  const freshBarPct = barDenom > 0 ? Math.min(100 - cachedBarPct, (ctxFresh / barDenom) * 100) : 0;
-  const activeCost = (hasSubs && contextScope === "self") ? formatCost(selfU) : formatCost(totU) || st.cost || "";
-  const hasAnyTokens = totU.input_tokens > 0 || totU.output_tokens > 0 || ctxUsed > 0;
-
-  if (!hasAnyTokens && !activeCost && !ctxWin && !hasSubs) {
-    wrap.classList.remove("open");
-    wrap.hidden = true;
-    card.hidden = true;
-    return;
-  }
-
-  wrap.hidden = false;
-  btn.setAttribute("aria-expanded", String(view.drawer === "context"));
-  btn.replaceChildren();
-
-  if (ctxWin || ctxUsed) {
-    const bar = el("span", "meter-bar" + barTone);
-    const segCached = el("i", "cached");
-    segCached.style.setProperty("--cached", cachedBarPct.toFixed(2));
-    const segFresh = el("i", "fresh");
-    segFresh.style.setProperty("--fresh", freshBarPct.toFixed(2));
-    bar.append(segCached, segFresh);
-    btn.append(bar);
-    if (ctxWin) {
-      btn.append(el("span", "meter-ctx", pct !== null ? `${tokens(ctxUsed)} / ${tokens(ctxWin)} (${pct}%)`
-        : `0 / ${tokens(ctxWin)}`));
-    } else {
-      btn.append(el("span", "meter-ctx", `${tokens(ctxUsed)} ctx`));
-    }
-  } else {
-    btn.append(el("span", "meter-ctx", "Context"));
-  }
-
-  if (activeCost) {
-    btn.append(el("span", "meter-sep", "·"), el("span", "meter-cost", activeCost));
-  }
-  if (hasSubs) {
-    const subTag = subU.running > 0 ? `+${subU.running}/${subU.count} sub` : `+${subU.count} sub`;
-    btn.append(el("span", "meter-sub", subTag));
-  }
-  btn.title = ctxCached > 0
-    ? `Context (${cachedOfCtxPct}% cached) and cost breakdown`
-    : "Context and cost breakdown";
-
-  // Build hover/focus breakdown card
-  const row = (label, val) => {
-    const r = el("span", "mc-row");
-    r.append(el("span", "mc-label", label), el("span", "mc-val", val));
-    return r;
-  };
-  const cardItems = [el("span", "mc-head", hasSubs ? "Context & cost (with subagents)" : "Context & cost")];
-  if (ctxWin) {
-    cardItems.push(row("Context window", `${tokens(ctxUsed)} / ${tokens(ctxWin)}` + (pct !== null ? ` (${pct}%)` : "")));
-  } else if (ctxUsed) {
-    cardItems.push(row("Context", `${tokens(ctxUsed)} tokens`));
-  }
-  if (ctxWin || ctxUsed) {
-    const mcBar = el("span", "mc-bar" + barTone);
-    const mcCached = el("i", "cached");
-    mcCached.style.width = `${cachedBarPct.toFixed(2)}%`;
-    const mcFresh = el("i", "fresh");
-    mcFresh.style.width = `${freshBarPct.toFixed(2)}%`;
-    mcBar.append(mcCached, mcFresh);
-    cardItems.push(mcBar);
-    const legend = el("span", "mc-legend");
-    const addLegend = (cls, text) => {
-      const item = el("span");
-      item.append(el("i", `mc-swatch ${cls}`), text);
-      legend.append(item);
-    };
-    if (ctxCached > 0) addLegend("cached", `Cached ${tokens(ctxCached)} (${cachedOfCtxPct}%)`);
-    if (ctxFresh > 0 || !ctxCached) addLegend(`fresh${barTone}`, `Uncached ${tokens(ctxFresh)}`);
-    if (ctxWin > ctxUsed) addLegend("free", `Free ${tokens(ctxWin - ctxUsed)}`);
-    cardItems.push(legend);
-  }
-  cardItems.push(el("span", "mc-rule"));
-  const selfCost = formatCost(selfU, { showZero: selfU.any_priced }) || st.cost || "—";
-  const selfTok = `${tokens(selfU.input_tokens)} in · ${tokens(selfU.output_tokens)} out`;
-  cardItems.push(row("This session", `${selfTok}${selfCost !== "—" ? ` · ${selfCost}` : ""}`));
-  if (hasSubs) {
-    const subCost = formatCost(subU, { showZero: subU.any_priced }) || (subU.cost_known === false ? "unpriced" : "—");
-    const subTok = `${tokens(subU.input_tokens)} in · ${tokens(subU.output_tokens)} out`;
-    cardItems.push(row(`Subagents (${subU.count})`, `${subTok}${subCost !== "—" ? ` · ${subCost}` : ""}`));
-    cardItems.push(el("span", "mc-rule"));
-    const totCost = formatCost(totU, { showZero: totU.any_priced }) || "—";
-    const totTok = `${tokens(totU.input_tokens)} in · ${tokens(totU.output_tokens)} out`;
-    cardItems.push(row("Combined total", `${totTok}${totCost !== "—" ? ` · ${totCost}` : ""}`));
-  }
-  const cacheScope = hasSubs ? totU : selfU;
-  if (cacheScope.input_tokens > 0 && cacheScope.cached_tokens > 0) {
-    const cacheRate = Math.round(100 * cacheScope.cached_tokens / cacheScope.input_tokens);
-    cardItems.push(row(hasSubs ? "Total cached input" : "Session cached input",
-      `${tokens(cacheScope.cached_tokens)} (${cacheRate}%)`));
-  }
-  cardItems.push(el("span", "mc-foot", "Click to inspect transcript & usage breakdown"));
-  card.replaceChildren(...cardItems);
-  card.hidden = false;
-}
-
 function hint() {
   const busy = view.state && view.state.busy;
   const stopping = busy && view.state && view.state.stopping;
@@ -3980,10 +4084,7 @@ function hint() {
       : `Enter sends for the next step · ${MOD}Enter queues · Esc stops`)
     : view.state && view.state.elsewhere ? "Working in another Freehand window or terminal: followed here as it goes"
       : `Enter sends · ${MOD}Enter queues · Shift+Enter new line`;
-  const keys = $("hint-keys");
-  if (keys) keys.textContent = left;
-  else $("hint").replaceChildren(el("span", "", left));
-  drawMeter();
+  $("hint").replaceChildren(el("span", "", left));
 }
 
 // ---- the sidebar --------------------------------------------------------------------------------------------------
@@ -6963,7 +7064,6 @@ function openDrawer(kind, title, tools, body) {
   $("drawer").hidden = false;
   $("app").classList.add("drawer");
   window.freehandPanels?.drawTabs(kind);
-  drawMeter();
   restoreReading(reading);
   $("app").classList.remove("nav");
   drawSideButtons();
@@ -6994,7 +7094,6 @@ function closeDrawer() {
   $("drawer").hidden = true;
   $("app").classList.remove("drawer", "nav");
   window.freehandPanels?.drawTabs(null);
-  drawMeter();
   restoreReading(reading);
   drawSideButtons();
   if (returnFocus) {
@@ -7515,7 +7614,7 @@ const showContext = guard(async ({ silent = false } = {}) => {
 
   if (data.usage && view.state && view.state.id === view.session) {
     view.state = { ...view.state, usage: data.usage };
-    drawMeter();
+    drawContextMeter();
   }
 
   const usage = data.usage || sessionUsage(view.state);
@@ -7542,7 +7641,7 @@ const showContext = guard(async ({ silent = false } = {}) => {
           contextScope = key;
           keep("freehand.contextScope", key);
           renderUsageSummary();
-          drawMeter();
+          drawContextMeter();
         });
         seg.append(b);
       }
@@ -7573,9 +7672,14 @@ const showContext = guard(async ({ silent = false } = {}) => {
     const ctxVal = data.window ? `${tokens(usedCtx)} / ${tokens(data.window)}` : tokens(usedCtx);
     const costVal = formatCost(active, { showZero: active.any_priced })
       || (active.cost_known === false ? "Unpriced" : "$0.00");
-    const costSub = active.cost_known === false && active.any_priced
+    const activeApprox = Boolean(active.cost_approx || active.plan);
+    const activePartial = active.cost_known === false && Boolean(active.any_priced);
+    const cacheCostVal = active.cache_cost_usd != null
+      ? formatUsd(active.cache_cost_usd, activeApprox, activePartial) : "";
+    const costMeta = active.cost_known === false && active.any_priced
       ? "Partial (unpriced model included)"
       : active.plan ? "At API prices" : plural(active.model_calls || 0, "model call");
+    const costSub = cacheCostVal ? `cache ${cacheCostVal} · ${costMeta}` : costMeta;
     const cacheSub = active.input_tokens > 0 && active.cached_tokens > 0
       ? `${Math.round(100 * active.cached_tokens / active.input_tokens)}% cached` : "";
     stats.append(
@@ -7594,9 +7698,10 @@ const showContext = guard(async ({ silent = false } = {}) => {
       const fPct = denom > 0 ? Math.min(100 - cPct, (freshCtx / denom) * 100) : 0;
       const meter = el("div", "ctx-cache-meter");
       const head = el("div", "ctx-cache-head");
+      const cacheHeadText = cachedCtx > 0 ? `${tokens(cachedCtx)} of ${tokens(usedCtx)} cached (${cachedCtxPct}%)`
+        : usedCtx > 0 ? "0 cached on last call" : "No context yet";
       head.append(el("b", "", "Context cache"),
-        el("span", "", cachedCtx > 0 ? `${tokens(cachedCtx)} of ${tokens(usedCtx)} cached (${cachedCtxPct}%)`
-          : usedCtx > 0 ? "0 cached on last call" : "No context yet"));
+        el("span", "", cacheCostVal ? `${cacheHeadText} · cache ${cacheCostVal}` : cacheHeadText));
       const bar = el("div", "ctx-cache-bar" + tone);
       const segC = el("i", "cached");
       segC.style.width = `${cPct.toFixed(2)}%`;
@@ -7635,7 +7740,9 @@ const showContext = guard(async ({ silent = false } = {}) => {
           nameTd.textContent = "Combined total";
         } else if (isSelf) {
           const title = view.state?.title || "This session";
-          nameTd.append(el("span", "ctx-agent-title", `${title} (this session)`));
+          const label = el("span", "ctx-agent-title", `${title} (this session)`);
+          label.title = `${title} (this session)`;
+          nameTd.append(label);
         } else {
           const btn = el("button", "ctx-agent-link");
           btn.type = "button";
@@ -8577,26 +8684,6 @@ for (const kind of ["mouseenter", "focus"]) {
 }
 $("prompt")?.addEventListener("click", () => void pickPrompt($("prompt")));
 $("model").addEventListener("click", () => pickModelAndEffort());
-const closeMeterCard = () => $("meter-wrap")?.classList.remove("open");
-$("meter")?.addEventListener("click", () => {
-  if (view.drawer === "context") { closeMeterCard(); closeDrawer(); return; }
-  const wrap = $("meter-wrap");
-  if (matchMedia("(hover: none), (pointer: coarse)").matches && wrap && !wrap.classList.contains("open")) {
-    wrap.classList.add("open");
-    return;
-  }
-  closeMeterCard();
-  void showContext();
-});
-document.addEventListener("pointerdown", (event) => {
-  if ($("meter-wrap")?.classList.contains("open") && !event.target.closest("#meter-wrap")) closeMeterCard();
-});
-document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && !dialog.open && $("meter-wrap")?.classList.contains("open")) {
-    event.stopPropagation();
-    closeMeterCard();
-  }
-}, true);
 $("drawer-close").addEventListener("click", closeDrawer);
 $("latest").addEventListener("click", () => {
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) { toBottom(); return; }
@@ -8718,19 +8805,13 @@ for (const node of [log, $("drawer-body")]) node.addEventListener("click", (even
   }
   restoreReading(reading);
 });
+$("context-meter").addEventListener("click", () => openContextMenu());
 $("more").addEventListener("click", () => {
   if (!view.session || !view.state) return;
   const st = view.state;
-  const u = sessionUsage(st);
-  const hasSubs = (u?.subagents?.count || 0) > 0;
-  const used = st.context_window ? `${tokens(st.context_tokens)} of ${tokens(st.context_window)} tokens in context`
-    : "";
-  const costLabel = hasSubs ? formatCost(u.total) : (formatCost(u?.self) || st.cost || "");
   popMenu($("more"), sessionMenu(view.session, st.title, st, $("more"), [
-    ...(used || costLabel ? [[used, costLabel + (hasSubs && costLabel ? ` (+${u.subagents.count} sub)` : "")].filter(Boolean).join(" · ")] : []),
     ["Undo those changes", () => undo()],
     ["Go back to an earlier message", () => pickRewind()],
-    ["Look inside the model's context", () => showContext()],
     ["Copy the last reply", () => copyLast()],
     "-",
     ["Copy working directory", () => copy(view.state.cwd, "working directory copied")],

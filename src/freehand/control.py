@@ -480,7 +480,8 @@ class Controller:
             except Exception:  # noqa: BLE001  (an interface that went away must not stop the turn)
                 pass
         if (notify_subagents and self.is_subagent and self.subagents_host is not None
-                and kind in ("model_call", "tool_start", "tool_end", "turn_end", "idle", "interrupt", "text", "flags")):
+                and kind in ("model_call", "tool_start", "tool_end", "turn_end", "idle", "interrupt", "text",
+                             "flags", "usage")):
             self.subagents_host.notify_ancestors(self.dir.name, force=(kind != "text"))
 
     def last_turn_preview(self) -> dict[str, Any] | None:
@@ -593,14 +594,7 @@ class Controller:
             return self.subagents_host.usage(self.dir.name, include_breakdown=include_breakdown)
         own = subagents.SubagentHost._usage_of(self.agent.meta, self.agent.cfg)
         own["cost_usd"] = round(own["cost_usd"], 6)
-        empty_sub = {
-            "input_tokens": 0, "cached_tokens": 0, "cache_write_tokens": 0,
-            "output_tokens": 0, "reasoning_tokens": 0,
-            "context_tokens": 0, "context_cached_tokens": 0, "context_cache_write_tokens": 0,
-            "context_window": None, "cost_usd": 0.0,
-            "cost_known": True, "any_priced": False, "plan": False, "model_calls": 0,
-            "count": 0, "running": 0,
-        }
+        empty_sub = {**subagents.SubagentHost.blank_usage(), "count": 0, "running": 0}
         out: dict[str, Any] = {"self": own, "subagents": empty_sub, "total": dict(own)}
         if include_breakdown:
             out["agents"] = []
@@ -779,6 +773,8 @@ class Controller:
                 status = str(parsed.pop("status", ""))
                 event.update(parsed)
             self.emit({**event, "output": clip(output), "ok": ok, "status": status})
+        elif kind == "usage":
+            self.emit({"type": "usage", "state": self.state()})
         elif kind in ("compaction_start", "turn_resume"):
             self.emit({"type": kind})
         elif kind in ("compaction", "compaction_failed"):

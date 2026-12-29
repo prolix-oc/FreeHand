@@ -1601,6 +1601,20 @@
     "Remove worktree?": "移除工作树？",
     "Remove skill?": "移除技能？",
     "restored": "已恢复",
+    "Context and pricing": "上下文与费用",
+    "Total cost": "总费用",
+    "Caching cost": "缓存费用",
+    "Cache reads": "缓存读取",
+    "Cache writes": "缓存写入",
+    "Keep-alive": "缓存保活",
+    "Cached input": "缓存输入",
+    "Uncached input": "未缓存输入",
+    "Usage & spending…": "用量与花费…",
+    "Estimated at API prices": "按 API 价格估算",
+    "Pricing unavailable for this model": "该模型暂无价格数据",
+    "No usage in this conversation yet": "此会话尚无用量",
+    "cache $1": "缓存 $1",
+    "$1% cached": "缓存命中 $1%",
   };
 
   // Match preformatted UI labels only. New dynamic labels should use tr(key, ...values) directly.
@@ -1716,6 +1730,8 @@
       + "Check the address; a model ID can still be entered manually\\.$"),
       "Model list endpoint not found or unsupported (HTTP $1). "
       + "Check the address; a model ID can still be entered manually."],
+    [/^cache (.+)$/, "cache $1"],
+    [/^(\d+)% cached$/, "$1% cached"],
   ];
 
   const languages = new Map([

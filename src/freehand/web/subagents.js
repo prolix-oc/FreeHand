@@ -154,7 +154,7 @@
         if (sid === view.session) {
           if (data.usage && view.state && view.state.id === sid) {
             view.state = { ...view.state, usage: data.usage };
-            if (typeof drawMeter === "function") drawMeter();
+            if (typeof drawContextMeter === "function") drawContextMeter();
           }
           drawHeader();
           syncInlineCards();
@@ -205,7 +205,7 @@
         if (ev.usage) patch.usage = ev.usage;
         if (Object.keys(patch).length) view.state = { ...view.state, ...patch };
       }
-      if (typeof drawMeter === "function") drawMeter();
+      if (typeof drawContextMeter === "function") drawContextMeter();
       if (typeof refreshContextDrawer === "function") refreshContextDrawer();
       invalidate(view.session);
       if (typeof pollOverview === "function") pollOverview(true);

@@ -38,7 +38,7 @@ def click_outside_menu(page):
     click(page, "#input")
 
 
-@pytest.mark.parametrize("trigger", ["#more", ".workspace-menu", "#model"])
+@pytest.mark.parametrize("trigger", ["#more", ".workspace-menu", "#context-meter", "#model"])
 def test_menu_pointer_and_escape_contract(ui, trigger):
     if trigger == "#model":
         ui.wait_for("!view.modelsLoading")
@@ -61,7 +61,7 @@ def test_menu_pointer_and_escape_contract(ui, trigger):
     assert ui.eval("!document.querySelector('.pop') && document.activeElement === input")
 
 
-@pytest.mark.parametrize("trigger", ["#more", ".workspace-menu"])
+@pytest.mark.parametrize("trigger", ["#more", ".workspace-menu", "#context-meter"])
 def test_tab_leaves_menu_instead_of_leaving_a_stale_popup(ui, trigger):
     for modifiers in (0, 8):
         click(ui, trigger)
@@ -125,7 +125,7 @@ def test_model_picker_closes_when_keyboard_focus_moves_outside(ui):
     assert ui.eval("document.activeElement !== document.body && document.activeElement.checkVisibility()")
 
 
-@pytest.mark.parametrize("trigger", ["#more", ".workspace-menu", "#model"])
+@pytest.mark.parametrize("trigger", ["#more", ".workspace-menu", "#context-meter", "#model"])
 def test_resize_dismisses_popups_anchored_to_the_old_layout(ui, trigger):
     click(ui, trigger)
     ui.wait_for("Boolean(document.querySelector('.pop'))")
@@ -181,7 +181,7 @@ def test_side_panel_keeps_keyboard_focus_after_switching_and_closing(ui):
 
 
 def test_seeded_pointer_sequences_keep_one_popup_and_preserve_the_draft(ui):
-    triggers = ["#more", ".workspace-menu", "#model"]
+    triggers = ["#more", ".workspace-menu", "#context-meter", "#model"]
     rng = random.Random(20261127)
     menu, panel = None, False
     actions = triggers * 2 + [rng.choice(triggers + ["outside", "escape", "panel"]) for _ in range(36)]
@@ -205,5 +205,5 @@ def test_seeded_pointer_sequences_keep_one_popup_and_preserve_the_draft(ui):
         assert ui.eval("document.querySelectorAll('.pop').length") == int(menu is not None), (step, action)
         assert ui.eval("!$('drawer').hidden") == panel, (step, action)
         expanded = ui.eval("[...document.querySelectorAll('[aria-expanded=true]')]"
-                           ".filter(n => n.matches('#more, .workspace-menu, #model')).length")
+                           ".filter(n => n.matches('#more, .workspace-menu, #context-meter, #model')).length")
         assert expanded == int(menu is not None), (step, action)

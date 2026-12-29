@@ -15,7 +15,7 @@ from typing import Any, Callable
 
 from freehand import prompts, session
 from freehand.runtime import osutil
-from freehand.runtime.agent import Cancelled
+from freehand.runtime.agent import Cancelled, cost_breakdown
 
 DEFAULT_MAX_DEPTH = 5
 DEFAULT_WAIT_TIMEOUT_S = 300
@@ -557,6 +557,78 @@ class SubagentHost:
         return {"direct": len(direct), "total": total, "running": running, "failed": failed}
 
     @staticmethod
+    def blank_usage() -> dict[str, Any]:
+        return {
+            "input_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "output_tokens": 0,
+            "reasoning_tokens": 0,
+            "context_tokens": 0,
+            "context_cached_tokens": 0,
+            "context_cache_write_tokens": 0,
+            "context_window": None,
+            "cost_usd": 0.0,
+            "cost_known": True,
+            "any_priced": False,
+            "plan": False,
+            "cost_approx": False,
+            "cost_breakdown_known": None,
+            "cache_cost_usd": None,
+            "cache_read_cost_usd": None,
+            "cache_write_cost_usd": None,
+            "input_cost_usd": None,
+            "output_cost_usd": None,
+            "cache_keepalives": 0,
+            "cache_keepalive_cost_usd": 0.0,
+            "model_calls": 0,
+        }
+
+    @staticmethod
+    def _combine_breakdowns(entries: list[dict[str, Any]]) -> dict[str, Any]:
+        inp_cost = read_cost = write_cost = out_cost = 0.0
+        keepalives = 0
+        keepalive_cost = 0.0
+        breakdown_ok = True
+        has_breakdown = False
+        for e in entries:
+            keepalives += int(e.get("cache_keepalives") or 0)
+            keepalive_cost += float(e.get("cache_keepalive_cost_usd") or 0.0)
+            if int(e.get("input_tokens") or 0) <= 0:
+                continue
+            if e.get("cost_breakdown_known") is True and e.get("cache_cost_usd") is not None:
+                inp_cost += float(e.get("input_cost_usd") or 0.0)
+                read_cost += float(e.get("cache_read_cost_usd") or 0.0)
+                write_cost += float(e.get("cache_write_cost_usd") or 0.0)
+                out_cost += float(e.get("output_cost_usd") or 0.0)
+                has_breakdown = True
+            elif e.get("cost_known"):
+                breakdown_ok = False
+        if breakdown_ok and has_breakdown:
+            read_r = round(read_cost, 6)
+            write_r = round(write_cost, 6)
+            return {
+                "cost_breakdown_known": True,
+                "cache_cost_usd": round(read_r + write_r, 6),
+                "cache_read_cost_usd": read_r,
+                "cache_write_cost_usd": write_r,
+                "input_cost_usd": round(inp_cost, 6),
+                "output_cost_usd": round(out_cost, 6),
+                "cache_keepalives": keepalives,
+                "cache_keepalive_cost_usd": round(keepalive_cost, 6),
+            }
+        return {
+            "cost_breakdown_known": False if not breakdown_ok else None,
+            "cache_cost_usd": None,
+            "cache_read_cost_usd": None,
+            "cache_write_cost_usd": None,
+            "input_cost_usd": None,
+            "output_cost_usd": None,
+            "cache_keepalives": keepalives,
+            "cache_keepalive_cost_usd": round(keepalive_cost, 6),
+        }
+
+    @staticmethod
     def _usage_of(meta: dict[str, Any], cfg: dict[str, Any]) -> dict[str, Any]:
         input_tokens = int(meta.get("input_tokens") or 0)
         cached_tokens = int(meta.get("cached_tokens") or 0)
@@ -573,6 +645,7 @@ class SubagentHost:
         cost_known = bool(meta.get("cost_known", True))
         cost_usd = float(meta.get("cost_usd") or 0.0) if cost_known else 0.0
         plan = str(meta.get("auth") or "") == "chatgpt"
+        buckets = cost_breakdown(meta, cfg)
         return {
             "input_tokens": input_tokens,
             "cached_tokens": cached_tokens,
@@ -587,36 +660,19 @@ class SubagentHost:
             "cost_known": cost_known,
             "any_priced": cost_known and input_tokens > 0,
             "plan": plan,
+            "cost_approx": plan,
+            **buckets,
             "model_calls": int(meta.get("model_calls") or 0),
         }
 
     def usage(self, sid: str, *, include_breakdown: bool = False) -> dict[str, Any]:
         """Recursive usage and cost rollup for *sid* and all of its descendants."""
-        def blank() -> dict[str, Any]:
-            return {
-                "input_tokens": 0,
-                "cached_tokens": 0,
-                "cache_write_tokens": 0,
-                "output_tokens": 0,
-                "reasoning_tokens": 0,
-                "context_tokens": 0,
-                "context_cached_tokens": 0,
-                "context_cache_write_tokens": 0,
-                "context_window": None,
-                "cost_usd": 0.0,
-                "cost_known": True,
-                "any_priced": False,
-                "plan": False,
-                "model_calls": 0,
-            }
-
         d = _session_dir(sid)
         if d is None:
-            empty = blank()
             out: dict[str, Any] = {
-                "self": empty,
-                "subagents": {**blank(), "count": 0, "running": 0},
-                "total": blank(),
+                "self": self.blank_usage(),
+                "subagents": {**self.blank_usage(), "count": 0, "running": 0},
+                "total": self.blank_usage(),
             }
             if include_breakdown:
                 out["agents"] = []
@@ -627,7 +683,8 @@ class SubagentHost:
         _, _, self_meta = self._status_of(sid, d, c)
         self_u = self._usage_of(self_meta, cfg)
 
-        sub = {**blank(), "count": 0, "running": 0}
+        sub = {**self.blank_usage(), "count": 0, "running": 0}
+        sub_entries: list[dict[str, Any]] = []
         agents: list[dict[str, Any]] = []
         seen = {sid}
 
@@ -643,6 +700,7 @@ class SubagentHost:
                 ccfg = (cc.agent.cfg if cc is not None else None) or _read_json(cd / "config.json")
                 busy, status, cmeta = self._status_of(cid, cd, cc)
                 cu = self._usage_of(cmeta, ccfg)
+                sub_entries.append(cu)
                 sub["count"] += 1
                 if busy:
                     sub["running"] += 1
@@ -663,6 +721,7 @@ class SubagentHost:
                     sub["cost_known"] = False
                 if cu["plan"]:
                     sub["plan"] = True
+                    sub["cost_approx"] = True
                 if include_breakdown:
                     header = _read_json(cd / "session.json")
                     agents.append({
@@ -685,12 +744,23 @@ class SubagentHost:
                         "cost_usd": round(cu["cost_usd"], 6),
                         "cost_known": cu["cost_known"],
                         "plan": cu["plan"],
+                        "cost_approx": cu["cost_approx"],
+                        "cost_breakdown_known": cu["cost_breakdown_known"],
+                        "cache_cost_usd": cu["cache_cost_usd"],
+                        "cache_read_cost_usd": cu["cache_read_cost_usd"],
+                        "cache_write_cost_usd": cu["cache_write_cost_usd"],
+                        "input_cost_usd": cu["input_cost_usd"],
+                        "output_cost_usd": cu["output_cost_usd"],
+                        "cache_keepalives": cu["cache_keepalives"],
+                        "cache_keepalive_cost_usd": cu["cache_keepalive_cost_usd"],
                         "model_calls": cu["model_calls"],
                     })
                 walk(cd, depth + 1)
 
         walk(d, 1)
         sub["cost_usd"] = round(sub["cost_usd"], 6)
+        sub.update(self._combine_breakdowns(sub_entries))
+        total_plan = self_u["plan"] or sub["plan"]
         total = {
             "input_tokens": self_u["input_tokens"] + sub["input_tokens"],
             "cached_tokens": self_u["cached_tokens"] + sub["cached_tokens"],
@@ -704,7 +774,9 @@ class SubagentHost:
             "cost_usd": round(self_u["cost_usd"] + sub["cost_usd"], 6),
             "cost_known": (self_u["cost_known"] or self_u["input_tokens"] == 0) and sub["cost_known"],
             "any_priced": self_u["any_priced"] or sub["any_priced"],
-            "plan": self_u["plan"] or sub["plan"],
+            "plan": total_plan,
+            "cost_approx": total_plan,
+            **self._combine_breakdowns([self_u, *sub_entries]),
             "model_calls": self_u["model_calls"] + sub["model_calls"],
         }
         self_u["cost_usd"] = round(self_u["cost_usd"], 6)

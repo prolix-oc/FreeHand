@@ -2452,3 +2452,45 @@ def test_opening_before_the_assistant_record_is_written_keeps_the_stream(project
     saved = project.request(path)[1]
     assert not saved["said"]
     assert [e["text"] for e in saved["history"] if e["type"] == "assistant"] == [answer]
+
+
+def test_session_state_and_live_stream_report_context_and_caching_cost(project):
+    model = FakeResponses([[say("Done.")]])
+    session.save_setting("api_base", model.url)
+    session.save_setting("model", "gpt-6.1-sol")
+    session.set_trust(project.hub.cwd, True)
+    try:
+        sid = project.request("/api/sessions", {})[1]["id"]
+        seen = []
+        project.events(sid, seen)
+        assert project.request(f"/api/sessions/{sid}/message", {"text": "Hello"})[0] == 200
+        wait_until(lambda: any(e["type"] == "idle" for e in seen), what="the turn to end")
+    finally:
+        model.close()
+    usage_events = [e for e in seen if e["type"] == "usage"]
+    assert usage_events, "expected live usage SSE event after model call"
+    state = project.request(f"/api/sessions/{sid}")[1]["state"]
+    usage = state["usage"]
+    u = usage["self"]
+    assert usage["total"] == u
+    assert state["context_tokens"] > 0 and u["input_tokens"] > 0 and u["output_tokens"] > 0
+    assert u["cost_known"] is True and u["cost_usd"] > 0
+    assert u["cache_cost_usd"] is not None
+    assert u["cost_usd"] == pytest.approx(
+        u["input_cost_usd"] + u["cache_cost_usd"] + u["output_cost_usd"], abs=1e-5)
+    assert usage_events[-1]["state"]["usage"] == usage
+
+
+def test_web_assets_place_context_and_pricing_menu_in_composer_bar(project):
+    _, html = project.raw("/")
+    text = html.decode("utf-8")
+    bar = re.search(r'<form id="composer".*?<div class="bar">(.*?)</div>', text, flags=re.S)
+    assert bar is not None and 'id="context-meter"' in bar.group(1)
+    assert 'id="meter-wrap"' not in text
+    _, app_js = project.raw("/app.js")
+    js = app_js.decode("utf-8")
+    more_block = re.search(r'\$\("more"\)\.addEventListener\("click",.*?\n\}\);', js, flags=re.S)
+    assert more_block is not None
+    assert "Look inside the model's context" not in more_block.group(0)
+    assert "tokens in context" not in more_block.group(0)
+    assert '$("context-meter").addEventListener("click", () => openContextMenu());' in js

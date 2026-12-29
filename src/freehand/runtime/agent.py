@@ -188,6 +188,65 @@ def base_model(model: Any) -> str:
             return low[i:]
     return max((k for k in PRICING if low.endswith("-" + k)), key=len, default=slug)
 
+
+def rates_for(cfg: dict[str, Any], inp: int, *, table: bool = True, byok: bool = False) -> dict[str, Any]:
+    model = str(cfg.get("model"))
+    pr = cfg.get("pricing_per_token")
+    if not pr and table:
+        base = base_model(model)
+        pr = PRICING.get(base) or cached_pricing(model)
+        if not pr and byok and base.startswith("claude-") and "." in base:
+            pr = PRICING.get(base.replace(".", "-"))
+    pr = pr or {}
+    return pr["long"] if pr.get("long") and inp > int(pr.get("long_above") or LONG_CONTEXT_ABOVE) else pr
+
+
+def cost_breakdown(meta: dict[str, Any], cfg: dict[str, Any],
+                   rate: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Per-bucket USD costs for *meta*, falling back to current rates on older sessions without recorded buckets."""
+    inp = int(meta.get("input_tokens") or 0)
+    cached = int(meta.get("cached_tokens") or 0)
+    written = int(meta.get("cache_write_tokens") or 0)
+    out = int(meta.get("output_tokens") or 0)
+    cost_known = bool(meta.get("cost_known", True))
+    input_cost = read_cost = write_cost = output_cost = cache_cost = None
+    known: bool | None = None
+    if cost_known and inp:
+        if meta.get("cost_breakdown_known") is True:
+            input_cost = round(float(meta.get("input_cost_usd") or 0.0), 6)
+            read_cost = round(float(meta.get("cache_read_cost_usd") or 0.0), 6)
+            write_cost = round(float(meta.get("cache_write_cost_usd") or 0.0), 6)
+            output_cost = round(float(meta.get("output_cost_usd") or 0.0), 6)
+            cache_cost = round(read_cost + write_cost, 6)
+            known = True
+        elif meta.get("cost_breakdown_known") is not False:
+            resolved = rate if rate is not None else rates_for(cfg, int(meta.get("last_context_tokens") or 0))
+            if resolved:
+                plain = max(inp - cached - written, 0)
+                input_cost = round(plain * float(resolved.get("input", 0)), 6)
+                read_cost = round(cached * float(resolved.get("cached_input", 0)), 6)
+                write_cost = round(written * float(resolved.get("cache_write", resolved.get("input", 0))), 6)
+                output_cost = round(out * float(resolved.get("output", 0)), 6)
+                cache_cost = round(read_cost + write_cost, 6)
+                known = True
+            else:
+                known = False
+        else:
+            known = False
+    elif not cost_known:
+        known = False
+    return {
+        "cost_breakdown_known": known,
+        "cache_cost_usd": cache_cost,
+        "cache_read_cost_usd": read_cost,
+        "cache_write_cost_usd": write_cost,
+        "input_cost_usd": input_cost,
+        "output_cost_usd": output_cost,
+        "cache_keepalives": int(meta.get("cache_keepalives") or 0),
+        "cache_keepalive_cost_usd": round(float(meta.get("cache_keepalive_cost_usd") or 0.0), 6),
+    }
+
+
 DEFAULT_CONFIG: dict[str, Any] = {
     "model": "gpt-6-astra",
     "api_base": "https://api.openai.com/v1",
@@ -1545,15 +1604,7 @@ class Agent:
             self.trace.response(self._req, ok, **fields)
 
     def _rates(self, inp: int, table: bool = True, byok: bool = False) -> dict[str, Any]:
-        model = str(self.cfg.get("model"))
-        pr = self.cfg.get("pricing_per_token")
-        if not pr and table:
-            base = base_model(model)
-            pr = PRICING.get(base) or cached_pricing(model)
-            if not pr and byok and base.startswith("claude-") and "." in base:
-                pr = PRICING.get(base.replace(".", "-"))
-        pr = pr or {}
-        return pr["long"] if pr.get("long") and inp > int(pr.get("long_above") or LONG_CONTEXT_ABOVE) else pr
+        return rates_for(self.cfg, inp, table=table, byok=byok)
 
     def account(self, resp: dict[str, Any], *, keepalive: bool = False) -> None:
         u = resp.get("usage") or {}
@@ -1570,22 +1621,40 @@ class Agent:
         m = self.meta
         if rate:
             plain = max(inp - cached - written, 0)          # input tokens neither read from nor written to the cache
-            cost = (plain * float(rate.get("input", 0)) + cached * float(rate.get("cached_input", 0))
-                    + written * float(rate.get("cache_write", rate.get("input", 0))) + out * float(rate.get("output", 0)))
+            inp_cost = plain * float(rate.get("input", 0))
+            read_cost = cached * float(rate.get("cached_input", 0))
+            write_cost = written * float(rate.get("cache_write", rate.get("input", 0)))
+            out_cost = out * float(rate.get("output", 0))
+            cost = inp_cost + read_cost + write_cost + out_cost
             has_cost = True
+            has_breakdown = True
         elif isinstance(reported_cost, (int, float)):
+            inp_cost = read_cost = write_cost = out_cost = 0.0
             cost = float(reported_cost)
             has_cost = True
+            has_breakdown = False
         else:
+            inp_cost = read_cost = write_cost = out_cost = 0.0
             cost = 0.0
             has_cost = False
+            has_breakdown = False
             m["cost_known"] = False
+        # Track per-bucket totals only when every call in the session had known rates.
+        fresh_usage = m["input_tokens"] == 0 and m["output_tokens"] == 0 and m["cost_usd"] == 0.0
         m["input_tokens"] += inp
         m["cached_tokens"] += cached
         m["cache_write_tokens"] = m.get("cache_write_tokens", 0) + written
         m["output_tokens"] += out
         m["reasoning_tokens"] += reasoning
         m["cost_usd"] = round(m["cost_usd"] + cost, 6)
+        if has_breakdown and (fresh_usage or m.get("cost_breakdown_known") is True):
+            m["cost_breakdown_known"] = True
+            m["input_cost_usd"] = round(m.get("input_cost_usd", 0.0) + inp_cost, 6)
+            m["cache_read_cost_usd"] = round(m.get("cache_read_cost_usd", 0.0) + read_cost, 6)
+            m["cache_write_cost_usd"] = round(m.get("cache_write_cost_usd", 0.0) + write_cost, 6)
+            m["output_cost_usd"] = round(m.get("output_cost_usd", 0.0) + out_cost, 6)
+        elif not has_breakdown:
+            m["cost_breakdown_known"] = False
         if keepalive:
             # Even a partial rewrite can cost more than many reads. Don't pay for another one.
             hit = cached >= self._last_cache_tokens and not written and not out
@@ -1595,6 +1664,7 @@ class Agent:
             m["cache_keepalive_cost_usd"] = round(m.get("cache_keepalive_cost_usd", 0.0) + cost, 6)
             self.journal("cache_keepalive", ok=True, hit=hit, input_tokens=inp, cached_tokens=cached,
                          cache_write_tokens=written, output_tokens=out, cost_usd=round(cost, 6) if has_cost else None)
+            self.observe("usage")
             return
         m["model_calls"] += 1
         context = resp.get("_provider_context_tokens") if self.cfg.get("provider") == _providers.COPILOT else None
@@ -1612,6 +1682,7 @@ class Agent:
                      cache_write_tokens=written,
                      output_tokens=out, reasoning_tokens=reasoning, cost_usd=round(cost, 6) if has_cost else None,
                      latency_s=round(float(resp.get("_latency_s") or 0), 1), incomplete=resp.get("incomplete_details"))
+        self.observe("usage")
 
     def _budget_stop(self) -> str | None:
         limit = self.cfg.get("max_cost_usd")

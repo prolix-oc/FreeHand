@@ -365,23 +365,32 @@ def test_web_subagents_browser_navigation_and_previews(client, chrome_page):
             "input_tokens": 120_000, "cached_tokens": 90_000,
         })
         page.eval("openSession(view.session)")
-        page.wait_for("document.querySelector('#meter .meter-bar i.cached')?.style.getPropertyValue('--cached') === '37.50'",
-                      timeout=20)
-        meter_text = page.eval("document.querySelector('#meter').textContent")
-        assert "100K / 200K (50%)" in meter_text
+        page.wait_for(
+            "document.querySelector('#context-meter .meter-bar i.cached')"
+            "?.style.getPropertyValue('--cached') === '37.50'",
+            timeout=20,
+        )
+        meter_text = page.eval("document.querySelector('#context-meter').textContent")
+        assert "100K / 200K" in meter_text
         assert "+2 sub" in meter_text
-        assert page.eval("document.querySelector('#meter .meter-bar i.fresh').style.getPropertyValue('--fresh')") == "12.50"
-        card_text = page.eval("document.querySelector('#meter-card').textContent")
+        assert (page.eval("document.querySelector('#context-meter .meter-bar i.fresh')"
+                          ".style.getPropertyValue('--fresh')") == "12.50")
+
+        # Clicking the composer meter opens the context & pricing popup with segmented cache bar and subagent rollup.
+        page.eval("document.querySelector('#context-meter').click()")
+        page.wait_for("Boolean(document.querySelector('.pop.context-menu .ctx-summary'))", timeout=20)
+        card_text = page.eval("document.querySelector('.pop.context-menu .ctx-summary').textContent")
         assert "Cached 75.0K (75%)" in card_text
         assert "Uncached 25.0K" in card_text
         assert "Free 100K" in card_text
         assert "Subagents (2)" in card_text
         assert "Combined total" in card_text
-        assert page.eval("document.querySelector('#meter-card .mc-bar i.cached').style.width") == "37.5%"
-        assert page.eval("document.querySelector('#meter-card .mc-bar i.fresh').style.width") == "12.5%"
+        assert page.eval("document.querySelector('.pop.context-menu .ctx-bar i.cached').style.width") == "37.5%"
+        assert page.eval("document.querySelector('.pop.context-menu .ctx-bar i.fresh').style.width") == "12.5%"
 
-        # Clicking the main meter opens the Context & Usage drawer with cache bar, scope toggle, and agent breakdown.
-        page.eval("document.querySelector('#meter').click()")
+        # Opening the Context drawer shows the cache bar, scope toggle, and clickable agent breakdown.
+        page.eval("[...document.querySelectorAll('.pop.context-menu button')]"
+                  ".find(b => b.textContent.includes(\"Look inside the model's context\")).click()")
         page.wait_for("view.drawer === 'context' && document.querySelectorAll('#drawer-body .ctx-agents tbody tr').length === 4",
                       timeout=20)
         ctx_text = page.eval("document.querySelector('#drawer-body').textContent")
@@ -480,6 +489,24 @@ def test_subagent_usage_and_cost_rollup(client):
         assert u["total"]["context_cached_tokens"] == 3300
         assert u["total"]["cost_usd"] == pytest.approx(0.75)
         assert u["total"]["cost_known"] is True
+
+        # Per-bucket caching cost rolls up across root and descendants when breakdowns are recorded.
+        for sid, ic, rc, wc, oc in [
+            (root_id, 0.04, 0.02, 0.01, 0.03),
+            (child_id, 0.10, 0.05, 0.03, 0.07),
+            (leaf_id, 0.15, 0.08, 0.02, 0.15),
+        ]:
+            client.hub.controller(sid).agent.meta.update({
+                "cost_breakdown_known": True,
+                "input_cost_usd": ic, "cache_read_cost_usd": rc,
+                "cache_write_cost_usd": wc, "output_cost_usd": oc,
+            })
+        ub = root_ctl.state()["usage"]
+        assert ub["self"]["cache_cost_usd"] == pytest.approx(0.03)
+        assert ub["subagents"]["cache_cost_usd"] == pytest.approx(0.18)
+        assert ub["total"]["cache_cost_usd"] == pytest.approx(0.21)
+        assert ub["total"]["input_cost_usd"] == pytest.approx(0.29)
+        assert ub["total"]["output_cost_usd"] == pytest.approx(0.25)
 
         st_ctx, ctx_payload = client.request(f"/api/sessions/{root_id}/context")
         assert st_ctx == 200

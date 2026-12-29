@@ -5,6 +5,7 @@ import base64
 import hashlib
 import io
 import json
+import re
 import threading
 import urllib.error
 import urllib.request
@@ -344,7 +345,8 @@ def test_renderer_images_viewed_renders_block_only_with_tty_and_valid_blob(tmp_p
     r.session_dir = home
     r.images_viewed({"viewed": [{"blob": digest, "kb": 1, "w": 24, "h": 16}]})
     joined = "\n".join(log.lines)
-    assert "◉ Viewed 1 image · 24×16" in joined
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", joined)
+    assert "◉ Viewed 1 image · 24×16" in plain
     assert "▀" in joined
 
     # Non-TTY console prints only header text.

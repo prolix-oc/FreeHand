@@ -46,7 +46,16 @@ from rich.text import Text
 from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inputs, meter, prompts,
                       questions, session, style, term_images, tui, updates, usercommands)
 from freehand.runtime import auth, osutil, providers
-from freehand.runtime.agent import PRICING, Agent, Cancelled, SessionBusy, base_model, image_part, plan_signs
+from freehand.runtime.agent import (
+    PRICING,
+    Agent,
+    Cancelled,
+    SessionBusy,
+    base_model,
+    cost_breakdown,
+    image_part,
+    plan_signs,
+)
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots, warm_async
 from freehand.terminal_theme import TerminalTheme
 
@@ -196,6 +205,28 @@ def cost_text(agent: Agent, long: bool = True) -> str:
     if m.get("auth") == "chatgpt":
         return f"≈${m['cost_usd']:.2f}" + (" at API prices" if long else "")
     return f"${m['cost_usd']:.2f}"
+
+
+def usage_state(agent: Agent) -> dict[str, Any]:
+    """Token and cost breakdown for interfaces showing context, caching cost, and total price."""
+    m = agent.meta
+    inp = int(m.get("input_tokens") or 0)
+    cost_known = bool(m.get("cost_known", True))
+    cost_usd: float | None = round(float(m.get("cost_usd") or 0.0), 6) if cost_known and inp else None
+    rate = agent._rates(int(m.get("last_context_tokens") or 0)) if (
+        cost_known and inp and m.get("cost_breakdown_known") is None) else None
+    buckets = cost_breakdown(m, agent.cfg, rate=rate)
+    return {
+        "input_tokens": inp,
+        "cached_tokens": int(m.get("cached_tokens") or 0),
+        "cache_write_tokens": int(m.get("cache_write_tokens") or 0),
+        "output_tokens": int(m.get("output_tokens") or 0),
+        "reasoning_tokens": int(m.get("reasoning_tokens") or 0),
+        "cost_known": cost_known,
+        "cost_approx": m.get("auth") == "chatgpt",
+        "cost_usd": cost_usd,
+        **buckets,
+    }
 
 
 def status_text(agent: Agent) -> str:
