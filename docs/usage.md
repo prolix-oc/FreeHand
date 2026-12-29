@@ -180,6 +180,10 @@ freehand mcp call files read_file '{"path": "todo.md"}'
 Servers are kept under `mcp_servers` in `~/.freehand/config.json`. `${NAME}` in `--env` and `--header` values is
 read from the environment at each call, so a token does not have to be in the file.
 
+A `--persistent` server is kept running between calls, one per repository (or per folder outside a repository), and is
+started there. If the server configuration sets `cwd`, that directory takes precedence. Relative paths are
+resolved from the calling folder; calls sharing the same resolved directory share the server.
+
 A server that asks for OAuth (it answers `401` with a `WWW-Authenticate: Bearer resource_metadata=...` header) needs no
 header and no setup. Add it by its URL; the first call that gets the `401` opens your browser to sign in, and from then
 on Freehand keeps the sign-in going by itself:
@@ -382,6 +386,12 @@ Freehand skips files your `.gitignore` excludes, common download partials (`.par
 files larger than 10 MiB and rebuildable folders (`node_modules`, `.venv`, `venv`, `__pycache__`, tool caches).
 A file that grows past the limit stops being captured. Undo does not truncate it to an earlier, smaller version.
 Keep your own backups for these files.
+
+**Putting overwritten files back.** If you choose **Revert anyway**, Freehand keeps a copy of the files it
+replaces. **Put them back** restores those saved versions, not just the lines you lost. In the terminal, the
+next `/undo` can offer the same recovery. If you edit an affected file after the rewind, restoring that copy
+can overwrite your newer work. To keep both versions, copy your current files elsewhere or commit your edits
+before restoring, then compare the versions. Saving in your editor alone is not a backup.
 
 A turn can capture up to 100 MiB of changed regular file contents across its start and end, before compression.
 The initial scan can count the whole folder, except unchanged files borrowed from a project's Git history.

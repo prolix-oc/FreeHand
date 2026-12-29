@@ -226,9 +226,10 @@
   }
   // A gateway routes different brands of models. Its own mark stays the same when the model changes.
   const connectionService = (p, presets) => p.config?.gateway ? null
-    : presets.find((x) => x.id === p.preset || x.name === p.name)
+    : presets.find((x) => x.id === p.preset)
+      // Names are editable, including on unfinished connections that Add connection may reuse.
       || presets.find((x) => x.id !== "custom" && (x.config.api_base || "") === (p.config?.api_base || "")
-        && x.config.provider === p.config?.provider
+        && x.config.provider === (p.config?.provider || "openai-responses")
         && (x.config.auth === "chatgpt") === (p.config?.auth === "chatgpt"));
   const connectionMark = (p, presets) => {
     const name = p.name || "";
@@ -717,7 +718,7 @@
           for (const f of data.files) {
             const check = el("input"); check.type = "checkbox"; check.setAttribute("aria-label", `Select ${f.path}`);
             check.addEventListener("change", () => {
-              if (check.checked) chosen.add(f.path); else chosen.delete(f.path);
+              if (check.checked) chosen.add(f); else chosen.delete(f);
               selection.hidden = !chosen.size;
             });
             const name = button("", () => show(f, false), "file-name");
@@ -747,14 +748,20 @@
           message.input.placeholder = "Commit message";
           message.input.value = commitDrafts.get(data.root) || "";
           message.input.addEventListener("input", () => commitDrafts.set(data.root, message.input.value));
-          const selectedPaths = () => {
+          const selectedPaths = (action) => {
             if (!chosen.size) throw new Error("Select files first.");
-            return [...chosen];
+            const paths = [];
+            for (const file of chosen) {
+              // Restoring just the destination leaves the old path's deletion staged.
+              if (action === "unstage" && file.index === "R") paths.push(file.from);
+              paths.push(file.path);
+            }
+            return paths;
           };
-          selection.append(button("Stage selected", () => op("stage", { paths: selectedPaths() })),
-            button("Unstage", () => op("unstage", { paths: selectedPaths() })),
+          selection.append(button("Stage selected", () => op("stage", { paths: selectedPaths("stage") })),
+            button("Unstage", () => op("unstage", { paths: selectedPaths("unstage") })),
             button("Discard unstaged…", async () => {
-              const paths = selectedPaths();
+              const paths = selectedPaths("discard");
               if (await danger("Discard unstaged changes?", paths.join("\n"), "Discard"))
                 await op("discard", { paths, confirm: true });
             }, "danger"));
@@ -1380,6 +1387,7 @@
       let data = await request("connections");
       if (!active(body)) return;
       body.classList.add("models-simple");
+      let signInVersion = 0;
       const ordered = [...data.presets.filter((p) => p.id === "chatgpt"),
         ...data.presets.filter((p) => !["chatgpt", "custom", "ollama", "lmstudio"].includes(p.id)),
         ...["ollama", "lmstudio", "custom"].map((id) => data.presets.find((p) => p.id === id)).filter(Boolean)];
@@ -1456,6 +1464,8 @@
         if (active(body)) draw();
       };
       const draw = () => {
+        // Cancel and Other services replace the form without closing the Settings panel.
+        signInVersion++;
         const current = data.items.find((p) => p.id === data.active);
         if (modelsView.open === undefined) {
           const first = current?.credential?.ready ? null : (current || null);
@@ -1960,7 +1970,7 @@
           // made the default once a model is chosen from what it lists
           const later = asDefault && !config.model && ["ollama", "lmstudio", "custom"].includes(preset.id);
           const result = await post("connection", unfinished
-            ? { id: unfinished.id, name: unfinished.name, config: { ...unfinished.config, ...config },
+            ? { id: unfinished.id, name: unfinished.name, config: unfinished.config, preset: config,
               key: key.value.trim() || null, default: asDefault && !later }
             : { name: unique(named.value.trim() || name || "Custom"), config, key: key.value.trim() || null,
               default: asDefault && !later });
@@ -1989,16 +1999,20 @@
       // SDK startup can take time on first use; keep polling until the device code is ready.
       const signIn = async (then, service = "chatgpt", agreed = false) => {
         let signin;
+        const version = ++signInVersion;
+        const current = () => version === signInVersion && active(body);
         body.querySelector(".signin-notice")?.remove();       // one failure shown, however often it is tried
         try {
           ({ signin } = await api("/api/login", agreed ? { service, allow_plaintext: true } : { service }));
         } catch (error) {
+          if (!current()) return;
           const notice = el("div", "card signin-notice", "");
           notice.append(text(error.message, "wb-error"));
           notice.setAttribute("role", "alert");
-          if (active(body)) body.prepend(notice);
+          body.prepend(notice);
           return;
         }
+        if (!current()) return;
         if (signin?.consent) {
           // Copilot's runtime runs with its keychain off: the person agrees to a credential file before any device
           // code is issued, instead of authorizing on GitHub and being refused afterwards.
@@ -2006,10 +2020,16 @@
             tr("Freehand runs the official Copilot runtime with its system keychain turned off, so your "
                 + "GitHub sign-in is kept in a file under $1 instead of the keychain.", signin.consent));
           ask.setAttribute("role", "group");
-          ask.append(actions("", button(tr("Cancel"), () => ask.remove()),
-            button(tr("Continue"), () => { ask.remove(); return signIn(then, service, true); }, "ink")));
-          body.querySelector(".signin-consent")?.remove();
-          body.prepend(ask);
+          // Keep the original button busy through consent and the device flow. A second poller for the
+          // same SDK login would otherwise run the connection callback twice.
+          const accepted = await new Promise((resolve) => {
+            ask.append(actions("", button(tr("Cancel"), () => resolve(false)),
+              button(tr("Continue"), () => resolve(true), "ink")));
+            body.querySelector(".signin-consent")?.remove();
+            body.prepend(ask);
+          });
+          ask.remove();
+          if (accepted && active(body)) return signIn(then, service, true);
           return;
         }
         let opened = false;
@@ -2017,7 +2037,7 @@
         notice.setAttribute("role", "status");
         body.prepend(notice);
         try {
-          for (let i = 0; i < 400 && active(body); i++) {
+          for (let i = 0; i < 400 && current(); i++) {
             if (signin?.error) throw new Error(signin.error);
             if (signin?.url && !opened) {
               opened = true;
@@ -2030,12 +2050,18 @@
             }
             if (signin?.done) { await then(); notice.remove(); return; }
             await new Promise((r) => setTimeout(r, 1500));
+            if (!current()) return;
             const next = await api(withCwd("/api/settings")).catch(() => null);
+            // Settings reports the latest sign-in across services. An untagged result belongs to ChatGPT.
+            if (next?.signin && (next.signin.service ?? "chatgpt") !== service) {
+              notice.remove();
+              return;
+            }
             if (next?.signin) signin = next.signin;
           }
-          if (active(body)) throw new Error(tr("Sign-in timed out. Try again."));
+          if (current()) throw new Error(tr("Sign-in timed out. Try again."));
         } catch (error) {
-          if (active(body)) notice.replaceChildren(text(error.message, "wb-error"));
+          if (current()) notice.replaceChildren(text(error.message, "wb-error"));
           notice.setAttribute("role", "alert");
         }
       };
