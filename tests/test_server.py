@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import base64
+import contextlib
+import io
 import json
 import re
 import subprocess
@@ -651,6 +653,21 @@ def test_reverse_proxy_origins_manifest_and_auth_setter(tmp_path):
     httpd, hub = server.make_server(tmp_path, 0, host="127.0.0.1", allow_origins=("https://devbox.ts.net",))
     assert server.Handler.timeout == 30
     assert httpd.request_queue_size == 64
+    for exc in (ConnectionResetError(54, "reset"), BrokenPipeError(), ConnectionAbortedError(), TimeoutError()):
+        try:
+            raise exc
+        except OSError:
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                httpd.handle_error(None, ("127.0.0.1", 1))
+            assert err.getvalue() == ""
+    try:
+        raise RuntimeError("boom")
+    except RuntimeError:
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            httpd.handle_error(None, ("127.0.0.1", 1))
+        assert "RuntimeError: boom" in err.getvalue()
     thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
     thread.start()
     port = httpd.server_address[1]

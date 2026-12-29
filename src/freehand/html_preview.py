@@ -7,6 +7,7 @@ import ipaddress
 from pathlib import Path
 import secrets
 import socket
+import sys
 import threading
 from urllib.parse import quote, unquote, urlsplit
 
@@ -194,6 +195,13 @@ def preferred_lan_ip(bind_host: str) -> str:
 class _FreehandHTTPServer(ThreadingHTTPServer):
     # Waking PWAs burst static, API, and SSE sockets together; the stdlib default (5) drops connections.
     request_queue_size = 64
+
+    def handle_error(self, request: object, client_address: object) -> None:
+        # Mobile/PWA keep-alive and SSE clients routinely RST or drop sockets mid-read/write.
+        if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError, ConnectionAbortedError,
+                                           TimeoutError)):
+            return
+        super().handle_error(request, client_address)
 
 
 class _IPv6ThreadingHTTPServer(_FreehandHTTPServer):
