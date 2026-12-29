@@ -84,8 +84,8 @@ BLOB_DIGEST = re.compile(r"[0-9a-f]{64}")
 PAGE_COMMANDS = ("new", "model", "effort", "prompt", "diff", "undo", "rewind", "context", "rename", "export", "copy",
                  "mcp", "skills", "login", "settings", "help", "pin", "archive", "add-dir", "remove-dir")
 SETTINGS = {"show_thinking": (None, "titles", "full", "off"), "web_theme": (None, "system", "light", "dark"),
-            "notify": (None, "bell", "system", "off"), "progress_updates": (None, False, True),
-            "next_question": (None, False, True)}
+            "notify": (None, "bell", "system", "off"),
+            **dict.fromkeys(session.CONVERSATION_DEFAULTS, (None, False, True))}
 KEYS = {name: (f"{spec['label']} API key", spec["provider"], spec["api_key_env"])
         for name, spec in session.SERVICES.items() if spec.get("api_key_env")}
 
@@ -687,6 +687,12 @@ class Hub:
             return "chatgpt" if plan_signs(s) else "openai"
         return session.service_of(name, base)
 
+    def refresh_conversation_settings(self) -> None:
+        with self.lock:
+            opened = list(self.controllers.values())
+        for controller in opened:
+            controller.refresh_conversation_settings()
+
     def settings(self, cwd: Path | None) -> dict[str, Any]:
         """What the settings panel shows: credentials, the defaults of new sessions, MCP servers, skills."""
         from freehand import connections
@@ -700,7 +706,7 @@ class Hub:
                 "gateway": bool(s.get("gateway")), "api_base": s.get("api_base"),
                 "connection_name": (s.get("connections", {}).get(s.get("active_connection")) or {}).get("name"),
                 "connection_credential": connections.credential(s),
-                "values": {k: s.get(k) for k in SETTINGS},
+                "global_conversation_settings": True, "values": {k: s.get(k) for k in SETTINGS},
                 "mcp": [{"name": n, "target": mcp.describe(spec), "kind": "url" if spec.get("url") else "command"}
                         for n, spec in mcp.servers(s).items()],
                 "skills": session.skills(cwd or auth.home(), project=cwd is not None and session.trust(cwd) is True),
@@ -1458,8 +1464,7 @@ class Handler(BaseHTTPRequestHandler):
         if parts == ["api", "settings"]:
             key, value = str(data.get("key")), data.get("value")
             if (key not in SETTINGS or value not in SETTINGS[key]
-                    or (key in ("progress_updates", "next_question")
-                        and value is not None and type(value) is not bool)):
+                    or (key in session.CONVERSATION_DEFAULTS and value is not None and type(value) is not bool)):
                 raise ApiError(400, f"{key} cannot be set to that here.")
             if value is None:
                 kept = session.read_settings()
@@ -1467,6 +1472,8 @@ class Handler(BaseHTTPRequestHandler):
                 session.write_settings(kept)
             else:
                 session.save_setting(key, value)
+            if key in session.CONVERSATION_DEFAULTS:
+                hub.refresh_conversation_settings()
             return hub.settings(hub.location(data))
         if parts == ["api", "login"]:
             if data.get("service") == "chatgpt":
@@ -1600,7 +1607,10 @@ class Handler(BaseHTTPRequestHandler):
             if action == "suggestion":
                 return c.suggest(str(data.get("turn") or ""), cancel=data.get("cancel") is True)
             if action == "config":
-                c.configure(str(data.get("key")), data.get("value"), data.get("connection"))
+                key = str(data.get("key"))
+                c.configure(key, data.get("value"), data.get("connection"))
+                if key in session.CONVERSATION_DEFAULTS:
+                    hub.refresh_conversation_settings()
                 return {"state": c.state()}
             if action == "title":
                 session.set_title(c.dir, " ".join(str(data.get("title") or "").split())[:200])

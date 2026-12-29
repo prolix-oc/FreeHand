@@ -1510,6 +1510,7 @@ class Interactive:
         self.agent.steerable = True                # someone types here: a message can steer a running response
         hooks.attach(self.agent, session_dir, self.cwd)
         self.resumed = bool(self.agent.start())
+        session.apply_conversation_settings(self.agent)
         self.fresh = not self.resumed or not self.agent.items
         self.renderer.workdir = Path(self.agent.cfg.get("workdir") or self.cwd)
         self.renderer.session_dir = session_dir
@@ -2236,6 +2237,7 @@ class Interactive:
     def send(self, text: str, images: list[tuple[str, bytes]] | None = None) -> bool:
         """Run one turn (in the working thread). Returns False when the turn was interrupted or failed."""
         self.agent.sync()                    # turns run meanwhile by another Freehand on this session come first
+        session.apply_conversation_settings(self.agent)
         asked, at, sent = text, len(self.agent.items), time.time()
 
         def record(commit: str | None) -> None:

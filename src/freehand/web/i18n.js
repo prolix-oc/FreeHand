@@ -100,8 +100,7 @@
       + "stays until that conversation is deleted for good."]: "项目目录属于你，这里不会清理。废纸篓中会话的工作空间会保留，直到该会话被永久删除。",
     ["A session is told their names; the model reaches them from bash with `freehand mcp`, and lists a "
       + "server's tools only when it wants them."]: "会话只会被告知这些服务的名称；模型在 bash 中通过 `freehand mcp` 访问它们，需要时才列出某个服务的工具。",
-    "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
-      "回复后显示一条下一问建议。按 Tab、→ 或点击采用，不会自动发送。默认关闭。",
+    "Suggest a follow-up after each reply. Nothing is sent automatically.": "回复后显示一条下一问建议，不会自动发送。",
     ["A summary loses detail and costs tokens of its own. A start above the window, less the headroom, is "
       + "capped there."]: "摘要会丢失细节，并产生额外用量。超过“窗口减预留”的阈值会被截到该值。",
     "A system notification": "发送一条系统通知",
@@ -171,8 +170,8 @@
     ["Applied when saving. Shared key variables affect other connections too; environment variables stay "
       + "unchanged."]: "保存时生效。不会删除环境变量；使用同一密钥变量的其他连接也会受影响。",
     "Applies after the current turn": "将在当前轮次结束后生效",
-    "Apply next-question suggestions to": "下一问建议应用于",
-    "Apply progress updates to": "进度汇报应用于",
+    "These settings apply to all conversations. Changes take effect after any turn in progress.":
+      "以下设置适用于所有会话。正在执行的任务将在本轮结束后应用更改。",
     "Apply to": "应用于",
     "Archive": "归档",
     "Archived": "已归档",
@@ -213,8 +212,7 @@
     "Branch": "分支",
     "Branched into a new chat": "已分支为新会话",
     "Branches": "分支",
-    "Brief updates before tools, at key findings and when work goes quiet. On by default.":
-      "在调用工具前、有重要发现或持续未汇报时简短更新。默认开启。",
+    "Get brief progress updates while the model works.": "在执行任务时简短汇报工作进展。",
     "Browse files": "浏览文件",
     "By model": "按模型",
     "Cancel": "取消",
@@ -301,6 +299,15 @@
     "Connect a model to send this. Your message stays here until you do.": "连接一个模型后才能发送，消息会一直留在这里。",
     "Connect a model to start": "连接模型即可开始",
     "Connection added": "连接已添加",
+    "Connection icon": "连接图标",
+    "One or two characters": "一到两个字符",
+    "Custom color": "自定义颜色",
+    "Blue": "蓝色",
+    "Violet": "紫色",
+    "Pink": "粉色",
+    "Orange": "橙色",
+    "Green": "绿色",
+    "Cyan": "青色",
     "Connection check": "连接检查",
     "Connection check timed out. Try again later.": "连接检查超时，可稍后重试。",
     "Connection interrupted — reconnecting…": "连接中断，正在重新连接…",
@@ -417,7 +424,7 @@
     ["Either way, commands run with your permissions: Freehand has no sandbox. Use a container for code "
       + "you do not trust."]: "无论如何选择，命令都以你的权限运行：Freehand 没有沙箱。不信任的代码请放在容器中运行。",
     "Empty: the service's own. OpenAI APIs usually include /v1.": "留空使用服务默认地址。OpenAI 兼容接口通常需要包含 /v1。",
-    "Enable next-question suggestions?": "开启下一问建议？",
+    "Enable next-question suggestions for all conversations?": "为所有会话开启下一问建议？",
     "Enable suggestions": "开启建议",
     "Endpoint": "接口地址",
     "Endpoint & gateway": "服务地址与网关",
@@ -594,6 +601,7 @@
     "Language & shortcuts": "语言与快捷键",
     "Last 7 days": "最近 7 天",
     "Leave empty to keep the saved key": "留空保留已保存的密钥",
+    "Let the model ask you questions while it works.": "允许模型在执行任务时主动向你提问。",
     "Letters, digits and dashes": "字母、数字和连字符",
     "Light": "浅色",
     "Limit": "限额",
@@ -694,7 +702,6 @@
     "Next image": "下一张",
     "Next match": "下一个匹配",
     "Next question": "下一问建议",
-    "Next-question suggestions saved": "下一问建议设置已保存",
     "No": "否",
     "No MCP servers yet.": "还没有 MCP 服务器。",
     "No additional folders.": "没有额外文件夹。",
@@ -855,7 +862,6 @@
     "Process": "进程",
     "Processing tier": "处理档位",
     "Progress updates": "进度汇报",
-    "Progress updates saved": "进度汇报设置已保存",
     "Project": "项目",
     "Project name": "项目名称",
     "Project scripts": "项目脚本",
@@ -877,6 +883,7 @@
     "Put every file back as it was since “$1”": "把所有文件恢复到“$1”之前",
     "Put them back": "找回改动",
     "Question": "提问",
+    "Proactive questions": "主动提问",
     "Questions $1": "第 $1 题",
     "Questions already pending": "已有待回答的问题",
     "Questions for you": "待回答问题",
@@ -925,6 +932,9 @@
     "Resource": "资源名",
     "Restart required": "需要重启服务",
     "Restart service…": "重启服务…",
+    "Restart the local service to change proactive question settings.": "请重启本地服务以更改主动提问设置。",
+    ["Restart the local service to change proactive question settings. Stop and restart freehand web, "
+      + "then reopen its address."]: "请重启本地服务以更改主动提问设置。请停止并重新启动 freehand web，然后重新打开服务地址。",
     ["Restart the local service to use next-question suggestions. Reloading the window only refreshes the "
       + "interface."]: "重启本地服务后即可使用下一问建议，仅重新加载窗口不会更新后端服务。",
     ["Restart the local service to use next-question suggestions. Reloading the window only refreshes the "
@@ -1194,10 +1204,10 @@
     "This is a binary file or not UTF-8 text. Download it or open it with an app instead.":
       "此文件是二进制文件或不是 UTF-8 文本，可以下载后查看。",
     "This is the folder Freehand was opened in: it stays": "这是 Freehand 启动时所在的文件夹，会一直保留",
-    ["This may increase your costs. Each suggestion sends recent conversation text to this conversation's "
-      + "model in a separate request, not included in its cost counter. Cancelling cannot undo tokens "
-      + "already billed. Suggestions never send themselves."]:
-      "这可能会增加您的费用。每条建议会通过独立请求，将近期对话文字发给当前会话所用的模型，不计入会话内的费用统计。取消无法撤销已计费的 tokens。建议绝不会自动发送。",
+    ["This may increase your costs. Each suggestion sends recent messages to that conversation's model in "
+      + "a separate request, not included in its cost counter. Cancelling cannot undo tokens already billed. "
+      + "Suggestions never send themselves."]:
+      "这可能会增加您的费用。每条建议会通过独立请求，将近期对话文字发给对应会话所用的模型，不计入会话内的费用统计。取消无法撤销已计费的 tokens。建议绝不会自动发送。",
     "This model inherits connection defaults. Empty output uses the runtime default.": "此模型沿用连接默认限额，输出上限留空时使用运行时默认值。",
     "This month": "本月",
     ["This replaces the entire file with the version from before your last message. Any later manual "

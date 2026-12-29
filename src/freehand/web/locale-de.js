@@ -118,9 +118,8 @@ export default {
       + "a server's tools only when it wants them."]:
     "Die Sitzung erhält die Namen der Server. Das Modell greift über `freehand mcp` aus bash auf "
       + "sie zu und ruft die Liste der Tools eines Servers nur bei Bedarf ab.",
-  "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
-    "Nach einer Antwort wird die nächste Nachricht vorgeschlagen. Mit Tab oder → übernimmst du den "
-      + "Vorschlag. Nichts wird automatisch gesendet. Standardmäßig deaktiviert.",
+  "Suggest a follow-up after each reply. Nothing is sent automatically.":
+    "Nach jeder Antwort eine Folgefrage vorschlagen. Nichts wird automatisch gesendet.",
   ["A summary loses detail and costs tokens of its own. A start above the window, less the "
       + "headroom, is capped there."]:
     "Bei einer Zusammenfassung gehen Details verloren und es werden zusätzliche Tokens verbraucht. "
@@ -205,8 +204,9 @@ export default {
     "Wird beim Speichern übernommen. Gemeinsam genutzte Schlüsselvariablen wirken sich auch auf "
       + "andere Verbindungen aus. Umgebungsvariablen bleiben unverändert.",
   "Applies after the current turn": "Gilt ab der nächsten Runde",
-  "Apply next-question suggestions to": "Vorschläge für Folgefragen anwenden auf",
-  "Apply progress updates to": "Fortschrittsmeldungen anwenden auf",
+  "These settings apply to all conversations. Changes take effect after any turn in progress.":
+    "Diese Einstellungen gelten für alle Unterhaltungen. Änderungen werden nach dem laufenden Durchgang "
+      + "wirksam.",
   "Apply to": "Anwenden auf",
   "Archive": "Archivieren",
   "Archived": "Archiviert",
@@ -252,9 +252,8 @@ export default {
   "Branch": "Branch",
   "Branched into a new chat": "Neuer Chat als Abzweigung erstellt",
   "Branches": "Branches",
-  "Brief updates before tools, at key findings and when work goes quiet. On by default.":
-    "Kurze Fortschrittsmeldungen vor Tool-Aufrufen, bei wichtigen Erkenntnissen und wenn längere "
-      + "Zeit keine Aktivität sichtbar ist. Standardmäßig aktiviert.",
+  "Get brief progress updates while the model works.":
+    "Erhalte kurze Fortschrittsmeldungen, während das Modell arbeitet.",
   "Browse files": "Dateien durchsuchen",
   "By model": "Nach Modell",
   "Cancel": "Abbrechen",
@@ -356,6 +355,15 @@ export default {
     "Verbinde ein Modell, um diese Nachricht zu senden. Bis dahin bleibt sie hier.",
   "Connect a model to start": "Verbinde ein Modell, um loszulegen",
   "Connection added": "Verbindung hinzugefügt",
+  "Connection icon": "Verbindungssymbol",
+  "One or two characters": "Ein oder zwei Zeichen",
+  "Custom color": "Benutzerdefinierte Farbe",
+  "Blue": "Blau",
+  "Violet": "Violett",
+  "Pink": "Rosa",
+  "Orange": "Orange",
+  "Green": "Grün",
+  "Cyan": "Cyan",
   "Connection check": "Verbindungsprüfung",
   "Connection check timed out. Try again later.":
     "Zeitüberschreitung bei der Verbindungsprüfung. Versuche es später erneut.",
@@ -498,7 +506,7 @@ export default {
       + "Sandbox. Verwende für Code, dem du nicht vertraust, einen Container.",
   "Empty: the service's own. OpenAI APIs usually include /v1.":
     "Leer lassen, um den Standardwert des Dienstes zu verwenden. OpenAI-APIs enthalten üblicherweise /v1.",
-  "Enable next-question suggestions?": "Vorschläge für Folgefragen aktivieren?",
+  "Enable next-question suggestions for all conversations?": "Folgefragen für alle Unterhaltungen vorschlagen?",
   "Enable suggestions": "Vorschläge aktivieren",
   "Endpoint": "Endpunkt",
   "Endpoint & gateway": "Endpunkt & Gateway",
@@ -713,6 +721,7 @@ export default {
   "Language & shortcuts": "Sprache & Tastenkürzel",
   "Last 7 days": "Letzte 7 Tage",
   "Leave empty to keep the saved key": "Leer lassen, um den gespeicherten Schlüssel beizubehalten",
+  "Let the model ask you questions while it works.": "Erlaube dem Modell, dir während der Arbeit Fragen zu stellen.",
   "Letters, digits and dashes": "Buchstaben, Ziffern und Bindestriche",
   "Light": "Hell",
   "Limit": "Limit",
@@ -824,7 +833,6 @@ export default {
   "Next image": "Nächstes Bild",
   "Next match": "Nächster Treffer",
   "Next question": "Nächste Frage",
-  "Next-question suggestions saved": "Vorschläge für Folgefragen gespeichert",
   "No": "Nein",
   "No MCP servers yet.": "Noch keine MCP-Server.",
   "No additional folders.": "Keine zusätzlichen Ordner.",
@@ -1007,7 +1015,6 @@ export default {
   "Process": "Prozess",
   "Processing tier": "Verarbeitungsstufe",
   "Progress updates": "Fortschrittsmeldungen",
-  "Progress updates saved": "Fortschrittsmeldungen gespeichert",
   "Project": "Projekt",
   "Project name": "Projektname",
   "Project scripts": "Projektskripte",
@@ -1029,6 +1036,7 @@ export default {
   "Put every file back as it was since “$1”": "Alle Dateien auf den Stand von „$1“ zurücksetzen",
   "Put them back": "Wiederherstellen",
   "Question": "Frage",
+  "Proactive questions": "Proaktive Fragen",
   "Questions $1": "Fragen $1",
   "Questions already pending": "Es sind bereits Fragen offen",
   "Questions for you": "Fragen an dich",
@@ -1079,6 +1087,12 @@ export default {
   "Resource": "Ressource",
   "Restart required": "Neustart erforderlich",
   "Restart service…": "Dienst neu starten…",
+  "Restart the local service to change proactive question settings.":
+    "Starte den lokalen Dienst neu, um die Einstellungen für proaktive Fragen zu ändern.",
+  ["Restart the local service to change proactive question settings. Stop and restart freehand web, "
+    + "then reopen its address."]:
+    "Starte den lokalen Dienst neu, um die Einstellungen für proaktive Fragen zu ändern. Beende freehand "
+      + "web, starte es neu und öffne die Adresse erneut.",
   ["Restart the local service to use next-question suggestions. Reloading the window only "
       + "refreshes the interface."]:
     "Starte den lokalen Dienst neu, um Vorschläge für Folgefragen zu nutzen. Wenn du das Fenster "
@@ -1406,13 +1420,13 @@ export default {
       + "herunter oder öffne sie mit einer App.",
   "This is the folder Freehand was opened in: it stays":
     "In diesem Ordner wurde Freehand geöffnet. Er bleibt erhalten.",
-  ["This may increase your costs. Each suggestion sends recent conversation text to this "
-      + "conversation's model in a separate request, not included in its cost counter. Cancelling "
-      + "cannot undo tokens already billed. Suggestions never send themselves."]:
-    "Dadurch können höhere Kosten entstehen. Für jeden Vorschlag wird der jüngste Teil der "
-      + "Unterhaltung in einer separaten Anfrage an das Modell dieser Unterhaltung gesendet. Diese "
-      + "Anfrage wird im Kostenzähler der Unterhaltung nicht berücksichtigt. Bereits abgerechnete "
-      + "Tokens werden bei einem Abbruch nicht erstattet. Vorschläge werden nie automatisch gesendet.",
+  ["This may increase your costs. Each suggestion sends recent messages to that conversation's model in "
+    + "a separate request, not included in its cost counter. Cancelling cannot undo tokens already billed. "
+    + "Suggestions never send themselves."]:
+    "Dadurch können höhere Kosten entstehen. Für jeden Vorschlag wird der jüngste Teil der Unterhaltung "
+      + "in einer separaten Anfrage an das Modell der jeweiligen Unterhaltung gesendet. Diese Anfrage wird "
+      + "im Kostenzähler der Unterhaltung nicht berücksichtigt. Bereits abgerechnete Tokens werden bei einem "
+      + "Abbruch nicht erstattet. Vorschläge werden nie automatisch gesendet.",
   "This model inherits connection defaults. Empty output uses the runtime default.":
     "Dieses Modell übernimmt die Standardwerte der Verbindung. Bleibt das Ausgabefeld leer, gilt "
       + "der Standardwert der Laufzeitumgebung.",

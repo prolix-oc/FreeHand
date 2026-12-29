@@ -102,8 +102,7 @@ export default {
   ["A session is told their names; the model reaches them from bash with `freehand mcp`, and lists "
       + "a server's tools only when it wants them."]:
     "會話只會被告知這些服務的名稱；模型在 bash 中透過 `freehand mcp` 訪問它們，需要時才列出某個服務的工具。",
-  "A suggested next message after a reply. Tab or → accepts; nothing is sent automatically. Off by default.":
-    "回覆後顯示一條下一問建議。按 Tab、→ 或點選採用，不會自動傳送。預設關閉。",
+  "Suggest a follow-up after each reply. Nothing is sent automatically.": "回覆後顯示一則下一問建議，不會自動傳送。",
   ["A summary loses detail and costs tokens of its own. A start above the window, less the headroom, is "
     + "capped there."]: "摘要會丟失細節，併產生額外用量。超過「視窗減預留」的閾值會被截到該值。",
   "A system notification": "傳送一條系統通知",
@@ -174,8 +173,8 @@ export default {
       + "stay unchanged."]:
     "儲存時生效。不會刪除環境變數；使用同一金鑰變數的其他連線也會受影響。",
   "Applies after the current turn": "將在當前輪次結束後生效",
-  "Apply next-question suggestions to": "下一問建議應用於",
-  "Apply progress updates to": "進度彙報應用於",
+  "These settings apply to all conversations. Changes take effect after any turn in progress.":
+    "以下設定適用於所有對話。若工作正在執行，變更將於本輪結束後生效。",
   "Apply to": "應用於",
   "Archive": "歸檔",
   "Archived": "已歸檔",
@@ -217,8 +216,7 @@ export default {
   "Branch": "分支",
   "Branched into a new chat": "已分支為新會話",
   "Branches": "分支",
-  "Brief updates before tools, at key findings and when work goes quiet. On by default.":
-    "在呼叫工具前、有重要發現或持續未彙報時簡短更新。預設開啟。",
+  "Get brief progress updates while the model works.": "執行工作時簡短回報進度。",
   "Browse files": "瀏覽檔案",
   "By model": "按模型",
   "Cancel": "取消",
@@ -305,6 +303,15 @@ export default {
   "Connect a model to send this. Your message stays here until you do.": "連線一個模型後才能傳送，訊息會一直留在這裡。",
   "Connect a model to start": "連線模型即可開始",
   "Connection added": "連線已新增",
+  "Connection icon": "連線圖示",
+  "One or two characters": "一到兩個字元",
+  "Custom color": "自訂顏色",
+  "Blue": "藍色",
+  "Violet": "紫色",
+  "Pink": "粉紅色",
+  "Orange": "橙色",
+  "Green": "綠色",
+  "Cyan": "青色",
   "Connection check": "連線檢查",
   "Connection check timed out. Try again later.": "連線檢查超時，可稍後重試。",
   "Connection interrupted — reconnecting…": "連線中斷，正在重新連線…",
@@ -424,7 +431,7 @@ export default {
       + "code you do not trust."]:
     "無論如何選擇，命令都以你的許可權執行：Freehand 沒有沙箱。不信任的程式碼請放在容器中執行。",
   "Empty: the service's own. OpenAI APIs usually include /v1.": "留空使用服務預設地址。OpenAI 相容介面通常需要包含 /v1。",
-  "Enable next-question suggestions?": "開啟下一問建議？",
+  "Enable next-question suggestions for all conversations?": "為所有對話開啟下一問建議？",
   "Enable suggestions": "開啟建議",
   "Endpoint": "介面地址",
   "Endpoint & gateway": "服務地址與閘道器",
@@ -603,6 +610,7 @@ export default {
   "Language & shortcuts": "語言與快捷鍵",
   "Last 7 days": "最近 7 天",
   "Leave empty to keep the saved key": "留空保留已儲存的金鑰",
+  "Let the model ask you questions while it works.": "允許模型在執行工作時主動向你提問。",
   "Letters, digits and dashes": "字母、數字和連字元",
   "Light": "淺色",
   "Limit": "限額",
@@ -704,7 +712,6 @@ export default {
   "Next image": "下一張",
   "Next match": "下一個匹配",
   "Next question": "下一問建議",
-  "Next-question suggestions saved": "下一問建議設定已儲存",
   "No": "否",
   "No MCP servers yet.": "還沒有 MCP 伺服器。",
   "No additional folders.": "沒有額外資料夾。",
@@ -865,7 +872,6 @@ export default {
   "Process": "程序",
   "Processing tier": "處理檔位",
   "Progress updates": "進度彙報",
-  "Progress updates saved": "進度彙報設定已儲存",
   "Project": "專案",
   "Project name": "專案名稱",
   "Project scripts": "專案指令碼",
@@ -887,6 +893,7 @@ export default {
   "Put every file back as it was since “$1”": "把所有檔案恢復到「$1」之前",
   "Put them back": "找回改動",
   "Question": "提問",
+  "Proactive questions": "主動提問",
   "Questions $1": "第 $1 題",
   "Questions already pending": "已有待回答的問題",
   "Questions for you": "待回答問題",
@@ -935,6 +942,9 @@ export default {
   "Resource": "資源名",
   "Restart required": "需要重啟服務",
   "Restart service…": "重啟服務…",
+  "Restart the local service to change proactive question settings.": "請重新啟動本機服務以變更主動提問設定。",
+  ["Restart the local service to change proactive question settings. Stop and restart freehand web, "
+    + "then reopen its address."]: "請重新啟動本機服務以變更主動提問設定。請停止並重新啟動 freehand web，然後重新開啟服務網址。",
   ["Restart the local service to use next-question suggestions. Reloading the window only "
       + "refreshes the interface."]:
     "重啟本機服務後即可使用下一問建議，僅重新載入視窗不會更新後端服務。",
@@ -1210,10 +1220,10 @@ export default {
   "This is a binary file or not UTF-8 text. Download it or open it with an app instead.":
     "此檔案是二進位制檔案或不是 UTF-8 文字，可以下載後檢視。",
   "This is the folder Freehand was opened in: it stays": "這是 Freehand 啟動時所在的資料夾，會一直保留",
-  ["This may increase your costs. Each suggestion sends recent conversation text to this "
-      + "conversation's model in a separate request, not included in its cost counter. Cancelling "
-      + "cannot undo tokens already billed. Suggestions never send themselves."]:
-    "這可能會增加您的費用。每條建議會透過獨立請求，將近期對話文字發給當前會話所用的模型，不計入會話內的費用統計。取消無法撤銷已計費的 tokens。建議絕不會自動傳送。",
+  ["This may increase your costs. Each suggestion sends recent messages to that conversation's model in "
+    + "a separate request, not included in its cost counter. Cancelling cannot undo tokens already billed. "
+    + "Suggestions never send themselves."]:
+    "這可能會增加您的費用。每條建議會透過獨立請求，將近期對話文字發給該對話所用的模型，不計入會話內的費用統計。取消無法撤銷已計費的 tokens。建議絕不會自動傳送。",
   "This model inherits connection defaults. Empty output uses the runtime default.": "此模型沿用連線預設限額，輸出上限留空時使用執行時預設值。",
   "This month": "本月",
   ["This replaces the entire file with the version from before your last message. Any later manual "
