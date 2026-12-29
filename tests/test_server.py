@@ -1937,6 +1937,39 @@ def test_stopped_receipt_is_already_idle_and_can_rewind(project, monkeypatch):
     assert not c.agent.items
 
 
+def test_interrupt_before_message_recorded_returns_message_without_stub(project, monkeypatch):
+    from freehand.runtime.agent import Cancelled
+
+    client = project
+    session.set_trust(client.hub.cwd, True)
+    sid = client.request("/api/sessions", {})[1]["id"]
+    c = client.hub.controller(sid)
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    )
+    events = []
+    monkeypatch.setattr(session, "credentials_problem", lambda _cfg: None)
+
+    def submit(text, images, clear_cancel, on_cancel):
+        # Cancelled at _check_cancel() before _append_user / journal("user") runs.
+        on_cancel()
+        raise Cancelled()
+
+    monkeypatch.setattr(c.agent, "submit", submit)
+    c.listeners.append(events.append)
+    c.send("Fast cancelled message", [("tiny.png", png)])
+    c.worker.join(5)
+    c._wait_snapshot()
+    interrupted = [e for e in events if e.get("status") == "interrupted"]
+    assert len(interrupted) == 1
+    ev = interrupted[0]
+    assert ev["unrecorded"] is True
+    assert ev["give_back"] == ["Fast cancelled message"]
+    assert ev["not_sent"] == ["Fast cancelled message"]
+    assert len(ev["returned_images"]) == 1
+    assert c.messages() == []
+
+
 def test_rewind_explains_other_busy_conversation_but_allows_conversation_only(client):
     session.set_trust(client.hub.cwd, True)
     sid = client.request("/api/sessions", {})[1]["id"]

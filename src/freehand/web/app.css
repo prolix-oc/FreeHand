@@ -389,6 +389,18 @@ main { position: relative; display: flex; flex-direction: column; min-width: 0; 
                             -webkit-text-fill-color: transparent; animation: sweep 2.4s linear infinite; }
 main:has(#log > .welcome) #log { flex: 0 1 auto; margin-top: auto; padding-bottom: 24px; }
 main:has(#log > .welcome) #dock { margin-bottom: auto; }
+/* Keep the new-chat composer docked right above the on-screen keyboard on touch devices. */
+@media (hover: none), (pointer: coarse) {
+  main:has(#log > .welcome):has(#composer:focus-within) #log { flex: 1 1 auto; margin-top: 0; }
+  main:has(#log > .welcome):has(#composer:focus-within) #dock { margin-bottom: 0; }
+}
+html.keyboard-open, html.keyboard-open body { height: var(--vv-height, 100%); overflow: hidden; }
+html.keyboard-open #app { position: fixed; left: 0; right: 0; top: var(--vv-top, 0px);
+                          height: var(--vv-height, 100%); }
+html.keyboard-open main:has(#log > .welcome) #log { flex: 1 1 auto; margin-top: 0; }
+html.keyboard-open main:has(#log > .welcome) #dock { margin-bottom: 0; }
+html.keyboard-open #dock { padding-bottom: 8px; }
+html.keyboard-open #hint:has(#meter-wrap[hidden]) { display: none; }
 /* a new person's first page: the services in two columns, each with its brand, a line above and one below */
 .setup { margin: 8px auto 0; max-width: 520px; text-align: left; color: var(--ink); }
 .setup .setup-lede { margin: 0 0 20px; text-align: center; font-size: var(--text-l); color: var(--muted); }
@@ -668,10 +680,10 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .receipt.err .mark { flex: none; display: grid; place-items: center; height: 20px; color: var(--red); }
 .receipt.err .mark svg.i { width: 15px; height: 15px; }
 .receipt.err .said { flex: 0 1 auto; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.receipt .again { flex: none; margin: -2px 0 -2px 4px; padding: 1px 9px; border: 1px solid var(--hair);
-                  border-radius: var(--radius-s); background: none; font: inherit; color: var(--soft); cursor: pointer;
-                    }
-.receipt .again:hover { background: var(--hover); color: var(--ink); }
+.receipt .again, .receipt .edit-last { flex: none; margin: -2px 0 -2px 4px; padding: 1px 9px;
+  border: 1px solid var(--hair); border-radius: var(--radius-s); background: none; font: inherit;
+  color: var(--soft); cursor: pointer; }
+.receipt .again:hover, .receipt .edit-last:hover { background: var(--hover); color: var(--ink); }
 .note.warn { color: var(--amber); white-space: pre-wrap; }
 .note .link { border: 0; background: none; padding: 0; font: inherit; color: var(--muted); cursor: pointer;
               text-decoration: underline; text-underline-offset: 2px; }

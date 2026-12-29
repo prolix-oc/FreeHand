@@ -1045,11 +1045,14 @@ class Controller:
         tools_before = self.agent.meta["tool_calls"]
         entry = {"items": at, "commit": None, "text": asked[:4000], "time": sent}
         slot: int | None = None
+        skip_record = False
         snap: dict[str, str | None] = {}
 
         def record(commit: str | None) -> None:
             with self.lock:
                 snap["commit"] = commit
+                if skip_record:
+                    return
                 # A retry has its own file boundary for offline edits, but no new rewindable message.
                 if slot is None:
                     if not resuming:
@@ -1097,6 +1100,7 @@ class Controller:
             self.mcp_refresh = None
         t0 = time.time()
         kept: dict[str, Any] | None = None
+        asked_before = self.asked_count()
 
         def stopped() -> None:
             # Run by submit() while it still holds the session lock: saved after that, this could replace the turn
@@ -1122,19 +1126,34 @@ class Controller:
             pending = self.agent.take_pending()
             with self.lock:
                 deferred, self.deferred = self.deferred, []
-            pending += [(text, [p for _, data in images if (p := image_part(data))]) for text, images in deferred]
-            dropped = [text for text, _ in pending]
+            pending += [(msg, [p for _, data in imgs if (p := image_part(data))]) for msg, imgs in deferred]
+            unrecorded = not resuming and isinstance(text, str) and self.asked_count() == asked_before
+            if unrecorded:
+                # Cancelled before submit() appended the message: hand it back directly instead of recording a stub.
+                pending = [(asked, [p for p in parts if p])] + pending
+            dropped = [msg for msg, _ in pending]
             returned_images = [{"name": "image", "data": p["image_url"].split(",", 1)[1], "url": p["image_url"]}
-                               for _, parts in pending for p in parts]
+                               for _, msg_parts in pending for p in msg_parts]
             # Never block stop on an unfinished initial snapshot, and skip diffing when no tool ran in this turn.
-            if ready.is_set() and self.agent.meta["tool_calls"] > tools_before:
+            if unrecorded:
+                with self.lock:
+                    skip_record = True
+                    # Drop the checkpoint record if the background snapshot finished before cancel was handled.
+                    if "commit" in snap:
+                        records = self.messages()
+                        target = {**entry, "commit": snap["commit"]}
+                        if records and records[-1] == target:
+                            self.save_messages(records[:-1])
+            elif ready.is_set() and self.agent.meta["tool_calls"] > tools_before:
                 self.report_changes(snap.get("commit"))
             else:
                 finish_text()
             # the person's own messages as typed go back to the input (not_sent also holds shared `!` output)
+            give_back = ([asked] if unrecorded else []) + list(self.queued)
             self._interrupted_event = {"type": "turn_end", "status": "interrupted", "summary": "",
-                                       "not_sent": dropped, "give_back": list(self.queued),
-                                       "returned_images": returned_images, "kept": bool(kept)}
+                                       "not_sent": dropped, "give_back": give_back,
+                                       "returned_images": returned_images, "kept": bool(kept),
+                                       **({"unrecorded": True} if unrecorded else {})}
             return False
         except SessionBusy:
             ready.wait()

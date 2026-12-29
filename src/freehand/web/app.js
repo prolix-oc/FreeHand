@@ -2134,7 +2134,7 @@ function showEvent(ev) {
         setState({ ...view.state, busy: true, stopping: false });
       }
       if (!ev.queued) {
-        (view.replayRoot || log).querySelectorAll(".again").forEach((b) => b.remove());
+        (view.replayRoot || log).querySelectorAll(".again, .edit-last").forEach((b) => b.remove());
         if (!view.replaying) setChanges(null);        // a new message: nothing has changed since it yet
       }
       view.sent.push(ev.text);
@@ -2396,11 +2396,13 @@ function showEvent(ev) {
     case "subagents_changed":
       if (!view.replaying) window.freehandSubagents?.onEvent(ev);
       break;
-    case "interrupt":
+    case "interrupt": {
       closeBlocks();
       endGroup();
-      add(el("div", "receipt", "Stopped"));
+      const receipt = add(el("div", "receipt", "Stopped"));
+      addStoppedEdit(receipt);
       break;
+    }
     case "stopping":
       setStopping(true);
       break;
@@ -2457,6 +2459,8 @@ function showEvent(ev) {
           again.title = "Continue from the last saved step";
           again.addEventListener("click", () => tryAgain(ev.turn, again));
           receipt.append(again);
+        } else if (ev.status === "interrupted" && !ev.unrecorded) {
+          addStoppedEdit(receipt);
         }
       }
       if (ev.not_sent && ev.not_sent.length) {
@@ -2594,7 +2598,7 @@ function olderFragment(history) {
   try {
     view.state = view.sentPics = null;
     replay(history, false, fragment);
-    fragment.querySelectorAll(".again").forEach((b) => b.remove());
+    fragment.querySelectorAll(".again, .edit-last").forEach((b) => b.remove());
     live.sent = view.sent.concat(live.sent);
     for (const key of view.userMessages) live.userMessages.add(key);
   } finally {
@@ -7304,6 +7308,24 @@ function restoreUserMessage(text) {
   drawThumbs();
 }
 
+async function applyRewind(id, n, choice, current) {
+  const done = await api(`/api/sessions/${id}/rewind`, { n, what: choice.what, force: choice.force });
+  if (!current()) return false;
+  if (done.conversation) drawHistory(done.history);
+  setState(done.state);
+  if (done.text) restoreUserMessage(done.text);
+  if (done.pictures && done.pictures.length) await attachStored(done.pictures);   // its images, back with it
+  if (!current()) return false;
+  keepDraft();
+  const overwritten = done.overwritten || [];
+  toast(overwritten.length ? `rewound; your changes to ${plural(overwritten.length, "file")} were replaced`
+    : done.conversation ? "rewound" : `${plural(done.files, "file")} restored`,
+  overwritten.length ? ["Put them back", putBack(id)] : null);
+  if (done.files) refreshChanged();
+  loadOverview().catch(() => {});
+  return true;
+}
+
 const rewind = guard(async (n, text) => {
   if (!view.state) return;
   const id = view.session, load = sessionLoad;
@@ -7319,21 +7341,51 @@ const rewind = guard(async (n, text) => {
   notice("");
   const choice = await confirmRewind(id, n);
   if (!choice || !current()) return;
-  const done = await api(`/api/sessions/${id}/rewind`, { n, what: choice.what, force: choice.force });
-  if (!current()) return;
-  if (done.conversation) drawHistory(done.history);
-  setState(done.state);
-  if (done.text) restoreUserMessage(done.text);
-  if (done.pictures && done.pictures.length) await attachStored(done.pictures);   // its images, back with it
-  if (!current()) return;
-  keepDraft();
-  const overwritten = done.overwritten || [];
-  toast(overwritten.length ? `rewound; your changes to ${plural(overwritten.length, "file")} were replaced`
-    : done.conversation ? "rewound" : `${plural(done.files, "file")} restored`,
-  overwritten.length ? ["Put them back", putBack(id)] : null);
-  if (done.files) refreshChanged();
-  loadOverview().catch(() => {});
+  await applyRewind(id, n, choice, current);
 }, true);
+
+const editMessage = guard(async (n, button) => {
+  if (!view.state) return;
+  const id = view.session, load = sessionLoad;
+  const current = () => load === sessionLoad && view.session === id;
+  if (button) button.disabled = true;
+  try {
+    const latest = await api(`/api/sessions/${id}`);
+    if (!current()) return;
+    setState(latest.state);
+    if (atWork(latest.state)) {
+      toast(latest.state.stopping ? "still stopping — try again in a moment" : "this waits until the model is done");
+      return;
+    }
+    notice("");
+    let choice = { what: "conversation", force: false };
+    try {
+      const preview = await rewindPreview(id, n);
+      if (!current()) return;
+      if (Array.isArray(preview.files) && preview.files.length) choice = await confirmRewind(id, n);
+    } catch {
+      if (!current()) return;
+      choice = await confirmRewind(id, n);
+    }
+    if (!choice || !current()) return;
+    if (await applyRewind(id, n, choice, current)) input.focus();
+  } finally {
+    if (button) button.disabled = false;
+  }
+}, true);
+
+function addStoppedEdit(receipt, root = view.replayRoot || log) {
+  const mine = [...root.querySelectorAll(".you[data-n]:not(.queued)")];
+  const last = mine[mine.length - 1];
+  if (!last) return;
+  const n = Number(last.dataset.n);
+  if (!Number.isSafeInteger(n)) return;
+  const button = el("button", "edit-last", "Edit");
+  button.type = "button";
+  button.title = "Edit this message";
+  button.addEventListener("click", () => editMessage(n, button));
+  receipt.append(button);
+}
 
 function putBack(id, recovery) {
   return async () => {
@@ -9000,6 +9052,26 @@ window.addEventListener("hashchange", () => {
   if (id && id !== view.session) openSession(id).catch(missing);
   else if (!id && view.session) clearSession();
 });
+
+// Track the visual viewport on touch devices so the app shell fits above the on-screen keyboard
+// on browsers (notably iOS Safari / standalone PWAs) that keep height: 100% behind the keyboard.
+if (window.visualViewport && matchMedia("(hover: none), (pointer: coarse)").matches) {
+  const vv = window.visualViewport;
+  const syncViewport = () => {
+    const keyboard = innerHeight - vv.height > 100 && vv.scale <= 1.05;
+    document.documentElement.classList.toggle("keyboard-open", keyboard);
+    if (keyboard) {
+      document.documentElement.style.setProperty("--vv-height", `${Math.round(vv.height)}px`);
+      document.documentElement.style.setProperty("--vv-top", `${Math.max(0, Math.round(vv.offsetTop))}px`);
+    } else {
+      document.documentElement.style.removeProperty("--vv-height");
+      document.documentElement.style.removeProperty("--vv-top");
+    }
+  };
+  vv.addEventListener("resize", syncViewport);
+  vv.addEventListener("scroll", syncViewport);
+  syncViewport();
+}
 
 (async function start() {
   if (!desktop && typeof window.freehandHasToken === "function" && !window.freehandHasToken()) {
