@@ -520,6 +520,16 @@ Q11.5 6.9 18.8 3.4 Q12.5 8.8 8.35 15.8 Q7.6 17 6.7 15.9 Z'/%3E%3C/svg%3E");
 /* what the model thought: read like what it says, a shade quieter */
 #log .say.think { font-size: var(--text-m); color: var(--muted); line-height: 1.55;
                   border-left: 2px solid var(--hair); padding-left: 12px; }
+.say.think > summary { list-style: none; cursor: pointer; font-size: var(--text-s); color: var(--faint);
+                       display: flex; gap: 6px; align-items: center; width: max-content; max-width: 100%;
+                       padding: 1px 0; }
+.say.think > summary::-webkit-details-marker { display: none; }
+.say.think > summary::after { content: "›"; color: var(--faint); transition: transform var(--swift) var(--ease); }
+.say.think[open] > summary::after { transform: rotate(90deg); }
+.say.think > summary:hover { color: var(--ink); }
+.say.think > .think-body { margin-top: 4px; }
+.say.think > .think-body > :first-child { margin-top: 0; }
+.say.think > .think-body > :last-child { margin-bottom: 0; }
 .say.think p { margin: 6px 0; }
 .say.think :is(h1, h2, h3, h4) { font-size: 1em; margin: 10px 0 4px; color: var(--soft); }
 .say.think .code { margin: 8px 0; }

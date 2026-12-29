@@ -1786,7 +1786,7 @@
     + "#next-question-text,.raw,.receipt .said:not(.builtin)";
   const roots = ".code-tools,#side,#head,#drawer,#dialog,dialog,.pop,#findbar,#dock,#notice,#toasts,.termdock,"
     + "#log .welcome,#log details.work > summary,#log .turn > summary,#log .step.asked > summary,"
-    + "#log .retry-status,"
+    + "#log .say.think > summary,#log .retry-status,"
     + "#log .note,#log .asked-skipped,"
     + "#log .transport-warning,#log .foot,#log .ctx,#log .tag,#log .chip,#log .receipt.err,#latest";
   const pending = new Set();
@@ -1798,11 +1798,12 @@
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       while (walker.nextNode()) {
         const node = walker.currentNode;
-        if (node.parentElement?.closest(excluded) && !node.parentElement.closest(".code-tools")) continue;
+        if (node.parentElement?.closest(excluded)
+            && !node.parentElement.closest(".code-tools,.say.think > summary")) continue;
         localize(node, "text", node.nodeValue);
       }
       for (const node of root.querySelectorAll("[placeholder],[aria-label],[title]")) {
-        if (node.closest(excluded) && !node.closest(".code-tools")) continue;
+        if (node.closest(excluded) && !node.closest(".code-tools,.say.think > summary")) continue;
         for (const key of ["placeholder", "aria-label", "title"]) {
           if (key === "title" && node.matches("#sessions .row, .proj-head")) continue;
           localize(node, key, node.getAttribute(key));

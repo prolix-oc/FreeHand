@@ -1380,7 +1380,7 @@ function rollbackCall() {
   // Nodes may already be closed and moved into a folded turn; retain their identities until the call succeeds.
   for (const node of view.callNodes || []) { clearTimeout(node._renderTimer); node.remove(); }
   view.callNodes = new Set();
-  if (view.thought) view.thought.node.remove();
+  if (view.thought) view.thought.box.remove();
   view.thought = null;
   if (view.text) view.text.node.remove();
   view.text = null;
@@ -2002,16 +2002,20 @@ function sayNode(text, cls = "say", turn) {
   node.replyTurn = turn;
   return fillSay(node, text);
 }
-function fillThought(node, text) {
-  renderMarkdown(node, text);
-  node.dataset.raw = text;
-  return node;
+function fillThought(body, text) {
+  renderMarkdown(body, text);
+  body.dataset.raw = text;
+  return body;
 }
-function thoughtNode(text) {
-  const node = el("div", "say think");
-  node.setAttribute("role", "note");
-  node.setAttribute("aria-label", freehandI18n.translate("The model's thinking"));
-  return fillThought(node, text);
+function thoughtNode(text = "") {
+  const node = el("details", "say think");
+  node.open = true;
+  const summary = el("summary", "", "The model's thinking");
+  const body = el("div", "think-body");
+  body.setAttribute("role", "note");
+  node.append(summary, body);
+  if (text) fillThought(body, text);
+  return node;
 }
 
 function clockTime(ms) {
@@ -2235,10 +2239,10 @@ function showEvent(ev) {
         if (!ev.delta.trim()) break;
         if (view.text) closeBlocks();
         endGroup();
-        const node = add(el("div", "say think"));
-        node.setAttribute("role", "note");
-        node.setAttribute("aria-label", freehandI18n.translate("The model's thinking"));
-        view.thought = paced(node, (raw) => renderMarkdown(node, raw), () => fillThought(node, node.dataset.raw));
+        const node = add(thoughtNode());
+        const body = node.querySelector(":scope > .think-body");
+        view.thought = paced(body, (raw) => renderMarkdown(body, raw), () => fillThought(body, body.dataset.raw));
+        view.thought.box = node;
         view.callNodes?.add(node);
         if (!view.replaying && !ev.buffered) freshly(node);
       }
