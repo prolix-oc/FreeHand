@@ -67,6 +67,7 @@ own `config.json`.
 | `cache_keepalive_max` | count or `null` | `null` | optional cap on refreshes per command |
 | `system_prompt_preset` | `coding`, `creative`, `research` | `coding` | built-in system prompt preset for new sessions (`/prompt`, `--prompt-preset`, **Settings → System prompt**) |
 | `system_prompt` | a string or `null` | `null` | custom base system prompt for new sessions; overrides `system_prompt_preset` (`--system-prompt`, `/prompt edit`, **Settings → System prompt**) |
+| `subagent_self_prompt` | boolean | `true` | allow spawned subagents to assign themselves a task-preferential system prompt via `set_system_prompt` |
 | `instruction_fallbacks` | list of file names | `["CLAUDE.md"]` | in a trusted folder, a directory with no `AGENTS.md` reads the first of these that exists instead; never both. `[]` turns it off |
 | `request_max_retries` | 0–100 | `4` | retries for HTTP 5xx and failed request connections |
 | `stream_max_retries` | 0–100 | `5` | retries for interrupted responses, per transport |

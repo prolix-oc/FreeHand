@@ -40,12 +40,19 @@ DISPLAY_NOTE = ("\n## Displaying images\n\n"
 # Appended to the system prompt in interactive sessions only; headless runs use prompt.md unchanged.
 INTERACTIVE_NOTE = ("\nThis is an interactive session with a person. A reply without a tool call ends your turn and is "
                     "shown to them; their next message continues the session.\n")
+# Appended to a newly spawned subagent's prompt when it inherited its prompt and may tailor it to the assigned task.
+SUBAGENT_SELF_PROMPT_NOTE = (
+    "\n## Subagent system prompt\n\n"
+    "You are running as a focused subagent with an inherited system prompt. Before doing substantive work, "
+    "check whether a different built-in preset or a tailored system prompt would suit your assigned task better; "
+    "if so, call `set_system_prompt` once to adopt it for the rest of your run.\n"
+)
 USER_SETTINGS = ("model", "reasoning_effort", "api_base", "auth", "api_key_env", "bash_timeout_s", "request_extra",
                  "shell_environment_policy", "retry_budget_s", "request_max_retries", "stream_max_retries",
                  "unbounded_connection_retries", "stream_idle_timeout_ms", "compaction", "progress_updates",
                  "request_user_input", "next_question", "send_reasoning", "image_max_bytes",
                  "context_window", "max_output_tokens", "model_options", "service_tier",
-                 "cache_keepalive_s", "cache_keepalive_max")
+                 "cache_keepalive_s", "cache_keepalive_max", "subagent_self_prompt")
 RETRY_BUDGET_S = None
 PROVIDER_SETTINGS = ("model", "api_base", "auth", "api_key_env", "request_extra", "context_window",
                      "max_output_tokens", "image_max_bytes", "model_options", "service_tier")
@@ -338,12 +345,47 @@ def save_setting(key: str, value: Any) -> None:
 
 
 def base_prompt(d: Path) -> str:
-    """The base system prompt saved for session *d*, without trailing interface notes."""
+    """The base system prompt saved for session *d*, without trailing interface or subagent notes."""
     try:
         raw = (d / "prompt.md").read_text(encoding="utf-8")
     except OSError:
         return prompts.preset_text(prompts.DEFAULT_PRESET, default_path=PROMPT)
-    return prompts.strip_session_notes(raw, display_note=DISPLAY_NOTE, interactive_note=INTERACTIVE_NOTE)
+    return prompts.strip_session_notes(
+        raw,
+        display_note=DISPLAY_NOTE,
+        interactive_note=INTERACTIVE_NOTE,
+        extra_notes=(SUBAGENT_SELF_PROMPT_NOTE,),
+    )
+
+
+def update_prompt(d: Path, prompt_text: str, effective_preset: str, *, web: bool = False,
+                  interactive: bool = False, include_self_prompt_note: bool = False,
+                  prompt_source: str | None = None, prompt_reason: str | None = None) -> dict[str, Any]:
+    """Atomically replace a session's saved prompt.md and prompt metadata in session.json."""
+    rendered = prompts.normalize_prompt(prompt_text)
+    if web:
+        rendered += DISPLAY_NOTE
+    if interactive:
+        rendered += INTERACTIVE_NOTE
+    if include_self_prompt_note:
+        rendered += SUBAGENT_SELF_PROMPT_NOTE
+    prompt_path = d / "prompt.md"
+    tmp = prompt_path.with_name(f".{prompt_path.name}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp")
+    tmp.write_text(rendered, encoding="utf-8", newline="\n")
+    os.replace(tmp, prompt_path)
+    header = _header(d)
+    header["prompt_preset"] = effective_preset
+    if isinstance(header.get("subagent"), dict) and prompt_source is not None:
+        sub = dict(header["subagent"])
+        sub["prompt_source"] = prompt_source
+        sub["prompt_updated_at"] = time.time()
+        if prompt_reason:
+            sub["prompt_reason"] = prompt_reason[:240]
+        else:
+            sub.pop("prompt_reason", None)
+        header["subagent"] = sub
+    _atomic_write_json(d / "session.json", header)
+    return header
 
 
 def save_prompt_settings(*, preset: str | None = None, custom: str | None = None,
@@ -839,9 +881,16 @@ def create(cwd: Path | None, *, interactive: bool, overrides: dict[str, Any] | N
         # Outside the session: trashing its conversation must not remove files a branch still works on.
         cwd = (auth.home() / "workspaces" / sid).resolve()
         cwd.mkdir(parents=True)
-    prompt += DISPLAY_NOTE if web else ""
-    (d / "prompt.md").write_text(prompt + (INTERACTIVE_NOTE if interactive else ""), encoding="utf-8", newline="\n")
     config = new_config(cwd, interactive=interactive, overrides=overrides)
+    include_self_prompt = (
+        bool(subagent)
+        and config.get("subagent_self_prompt", True) is True
+        and str((subagent or {}).get("prompt_source") or "inherited") == "inherited"
+    )
+    prompt_out = prompt + (DISPLAY_NOTE if web else "") + (INTERACTIVE_NOTE if interactive else "")
+    if include_self_prompt:
+        prompt_out += SUBAGENT_SELF_PROMPT_NOTE
+    (d / "prompt.md").write_text(prompt_out, encoding="utf-8", newline="\n")
     # Decided once, when the session starts: a folder the person has not said they trust keeps its AGENTS.md and
     # project skills out of the context, wherever the session was started from.
     # a worktree of a project (its own branch and folder) is trusted as the project's main folder is

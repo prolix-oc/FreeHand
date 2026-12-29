@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from fakes import FakeResponses, call, say
-from freehand import server, session, subagents
+from freehand import control, prompts, server, session, subagents
 from freehand.runtime.agent import Agent
 from repl_driver import wait_until
 import test_web_e2e as e2e
@@ -508,5 +508,266 @@ def test_subagent_usage_and_cost_rollup(client):
         assert by_id[root_id]["is_subagent"] is False
         assert by_id[child_id]["is_subagent"] is True
         assert by_id[leaf_id]["is_subagent"] is True
+    finally:
+        srv.close()
+
+
+def test_compose_subagent_prompt_presets_tailoring_and_validation():
+    text, eff = prompts.compose_subagent_prompt(preset="research")
+    assert eff == "research"
+    assert text == prompts.RESEARCH_PROMPT
+
+    # Custom role prompt automatically keeps FreeHand's framework and tool contract.
+    custom, eff = prompts.compose_subagent_prompt(custom="You are a security auditor focused on auth bugs.")
+    assert eff == "custom"
+    assert custom.startswith("You are a security auditor focused on auth bugs.\n")
+    assert "{transcript_path}" in custom and "{image_part}" in custom
+    assert "Tool: bash." in custom
+    assert "coding agent" not in custom.lower()
+
+    # Pairing a preset with custom instructions layers the specialization onto the preset.
+    layered, eff = prompts.compose_subagent_prompt(preset="creative", custom="Keep dialogue crisp and spare.")
+    assert eff == "custom"
+    assert "creative writing collaborator" in layered.lower()
+    assert "## Task-specific instructions" in layered
+    assert "Keep dialogue crisp and spare." in layered
+
+    # Full custom prompt that already names {transcript_path} is kept verbatim without duplicating the suffix.
+    full = "Custom agent.\n\nTool: bash.\nContext: {transcript_path} {image_part}\n"
+    kept, eff = prompts.compose_subagent_prompt(custom=full)
+    assert eff == "custom"
+    assert kept == full
+
+    # Matching an exact preset resolves back to that preset ID.
+    matched, eff = prompts.compose_subagent_prompt(custom=prompts.CREATIVE_PROMPT)
+    assert eff == "creative"
+    assert matched == prompts.CREATIVE_PROMPT
+
+    for kwargs in (
+        {},
+        {"preset": "unknown"},
+        {"custom": "   "},
+        {"custom": "x" * (prompts.PROMPT_MAX_BYTES + 1)},
+    ):
+        with pytest.raises(ValueError):
+            prompts.compose_subagent_prompt(**kwargs)
+
+
+def test_set_system_prompt_tool_scoped_to_subagents_and_respects_config(tmp_path):
+    root_dir = session.create(tmp_path, interactive=True)
+    host = subagents.SubagentHost(lambda sid: None, {})
+
+    root_agent = Agent(root_dir)
+    root_agent.log_to_stderr = False
+    root_agent.subagents = subagents.SubagentTool(root_dir, tmp_path, host)
+    root_agent.start()
+    assert [t["name"] for t in root_agent.tools] == [
+        "bash", "spawn_subagent", "list_subagents", "wait_subagent", "stop_subagent",
+    ]
+    assert not root_agent.subagents.handles("set_system_prompt")
+    assert session.SUBAGENT_SELF_PROMPT_NOTE not in (root_dir / "prompt.md").read_text(encoding="utf-8")
+    with pytest.raises(ValueError, match="only available to subagent"):
+        host.set_system_prompt(root_dir, preset="research")
+
+    # Enabled subagent gets set_system_prompt and the initial self-prompting guidance note.
+    child_dir = session.create(
+        tmp_path,
+        interactive=False,
+        subagent={"parent_id": root_dir.name, "root_id": root_dir.name, "depth": 1, "prompt_source": "inherited"},
+    )
+    child_agent = Agent(child_dir)
+    child_agent.log_to_stderr = False
+    child_agent.subagents = subagents.SubagentTool(
+        child_dir, tmp_path, host, on_prompt_change=child_agent.reload_prompt,
+    )
+    child_agent.start()
+    child_tools = [t["name"] for t in child_agent.tools]
+    assert child_tools == [
+        "bash", "spawn_subagent", "list_subagents", "wait_subagent", "stop_subagent", "set_system_prompt",
+    ]
+    assert child_agent.subagents.handles("set_system_prompt")
+    assert session.SUBAGENT_SELF_PROMPT_NOTE.strip() in child_agent.prompt
+    assert f"Tools: {', '.join(child_tools)}." in child_agent.prompt
+
+    # Calling set_system_prompt reloads the live Agent prompt and drops the initial nudge note.
+    res = json.loads(child_agent.subagents("set_system_prompt", {
+        "system_prompt": "You are a cryptographic protocol verifier.",
+        "reason": "Formal verification task",
+    }))
+    assert res["ok"] is True
+    assert res["prompt_preset"] == "custom"
+    assert res["prompt_source"] == "self"
+    assert "You are a cryptographic protocol verifier." in child_agent.prompt
+    assert "coding agent" not in child_agent.prompt.lower()
+    assert session.SUBAGENT_SELF_PROMPT_NOTE.strip() not in child_agent.prompt
+    assert str(child_dir / "transcript.json") in child_agent.prompt
+    assert f"Tools: {', '.join(child_tools)}." in child_agent.prompt
+
+    # Disabled subagent_self_prompt hides the tool, skips the note, and blocks direct calls.
+    off_dir = session.create(
+        tmp_path,
+        interactive=False,
+        overrides={"subagent_self_prompt": False},
+        subagent={"parent_id": root_dir.name, "root_id": root_dir.name, "depth": 1, "prompt_source": "inherited"},
+    )
+    off_agent = Agent(off_dir)
+    off_agent.log_to_stderr = False
+    off_agent.subagents = subagents.SubagentTool(off_dir, tmp_path, host)
+    off_agent.start()
+    assert "set_system_prompt" not in [t["name"] for t in off_agent.tools]
+    assert not off_agent.subagents.handles("set_system_prompt")
+    assert session.SUBAGENT_SELF_PROMPT_NOTE not in (off_dir / "prompt.md").read_text(encoding="utf-8")
+    with pytest.raises(ValueError, match="disabled"):
+        host.set_system_prompt(off_dir, preset="research")
+
+
+def test_subagent_self_assigns_task_prompt_live_and_propagates_to_ui_and_grandchildren(client):
+    recorded: dict[str, list[dict]] = {"audit": [], "research": [], "grandchild": [], "noir": []}
+
+    def respond(body):
+        text = _last_user_text(body)
+        outputs = _tool_outputs(body)
+        if "GRANDCHILD_LIT" in text:
+            recorded["grandchild"].append(body)
+            return [say("Grandchild synthesized primary sources.")]
+        if "AUDIT_TASK" in text:
+            recorded["audit"].append(body)
+            if not outputs:
+                return [call(
+                    "set_system_prompt", 1,
+                    system_prompt="You are a meticulous security auditor specializing in timing side-channels.",
+                    reason="Task requires timing side-channel analysis",
+                )]
+            return [say("Completed timing audit under specialized prompt.")]
+        if "RESEARCH_TASK" in text:
+            recorded["research"].append(body)
+            if not outputs:
+                return [call("set_system_prompt", 1, preset="research", reason="Literature review task")]
+            if len(outputs) == 1:
+                return [call("spawn_subagent", 2, task="GRANDCHILD_LIT", title="Source check", wait=True)]
+            return [say("Research subagent finished with grandchild.")]
+        if "NOIR_TASK" in text:
+            recorded["noir"].append(body)
+            return [say("Rain hit the neon glass.")]
+        if "ROOT_ORCHESTRATE" in text:
+            if not outputs:
+                return [call("spawn_subagent", 1, task="AUDIT_TASK", title="Security audit", wait=True)]
+            if len(outputs) == 1:
+                return [call("spawn_subagent", 2, task="RESEARCH_TASK", title="Literature review", wait=True)]
+            if len(outputs) == 2:
+                return [call(
+                    "spawn_subagent", 3,
+                    task="NOIR_TASK",
+                    title="Noir scene",
+                    prompt_preset="creative",
+                    system_prompt="Write in terse, atmospheric noir prose.",
+                    wait=True,
+                )]
+            return [say("All specialized subagents completed.")]
+        return [say("Fallback")]
+
+    srv = FakeResponses([respond] * 16)
+    try:
+        _configure_fake(client.hub.cwd, srv.url)
+        root_id = _create_root(client, "Orchestrator")
+        root_ctl = client.hub.controller(root_id)
+
+        status, _ = client.request(f"/api/sessions/{root_id}/message", {"text": "ROOT_ORCHESTRATE"})
+        assert status == 200
+        wait_until(lambda: not root_ctl.busy and root_ctl.agent.meta.get("turn", 0) >= 4, timeout=15)
+
+        # 1. Audit subagent: turn 1 inherited coding + self-prompt note; turn 2 ran under custom auditor prompt.
+        assert len(recorded["audit"]) == 2
+        audit_t1, audit_t2 = recorded["audit"]
+        assert "set_system_prompt" in [t["name"] for t in audit_t1.get("tools") or []]
+        assert "subagent system prompt" in (audit_t1.get("instructions") or "").lower()
+        assert "security auditor specializing in timing side-channels" in (audit_t2.get("instructions") or "").lower()
+        assert "coding agent" not in (audit_t2.get("instructions") or "").lower()
+        assert "subagent system prompt" not in (audit_t2.get("instructions") or "").lower()
+
+        # 2. Research subagent switched to built-in research preset; grandchild inherited research cleanly once.
+        assert len(recorded["research"]) == 3
+        for req in recorded["research"][1:]:
+            assert "general research collaborator" in (req.get("instructions") or "").lower()
+        assert len(recorded["grandchild"]) == 1
+        gc_instr = recorded["grandchild"][0].get("instructions") or ""
+        assert "general research collaborator" in gc_instr.lower()
+        assert gc_instr.count("## Subagent system prompt") == 1
+
+        # 3. Parent-overridden noir subagent started directly with creative + noir instructions and no self-nudge.
+        assert len(recorded["noir"]) == 1
+        noir_instr = recorded["noir"][0].get("instructions") or ""
+        assert "creative writing collaborator" in noir_instr.lower()
+        assert "terse, atmospheric noir prose" in noir_instr.lower()
+        assert "## Subagent system prompt" not in noir_instr
+
+        # 4. Tree API, Context API, and journal replay expose the updated prompt metadata cleanly.
+        st_tree, tree = client.request(f"/api/sessions/{root_id}/subagents")
+        assert st_tree == 200
+        by_title = {c["title"]: c for c in tree["tree"]["children"]}
+        audit_node = by_title["Security audit"]
+        assert audit_node["prompt_preset"] == "custom"
+        assert audit_node["prompt_label"] == "Custom"
+        assert audit_node["prompt_source"] == "self"
+        assert audit_node["prompt_reason"] == "Task requires timing side-channel analysis"
+
+        research_node = by_title["Literature review"]
+        assert research_node["prompt_preset"] == "research"
+        assert research_node["prompt_label"] == "General research"
+        assert research_node["prompt_source"] == "self"
+
+        noir_node = by_title["Noir scene"]
+        assert noir_node["prompt_preset"] == "custom"
+        assert noir_node["prompt_source"] == "parent"
+
+        st_ctx, ctx = client.request(f"/api/sessions/{audit_node['id']}/context")
+        assert st_ctx == 200
+        assert ctx["prompt_preset"] == "custom"
+        assert ctx["prompt_label"] == "Custom"
+        assert ctx["prompt_source"] == "self"
+        assert ctx["prompt_reason"] == "Task requires timing side-channel analysis"
+        assert "security auditor specializing in timing side-channels" in ctx["prompt"].lower()
+        assert "## Subagent system prompt" not in ctx["prompt"]
+
+        audit_dir = session.sessions_dir() / audit_node["id"]
+        hist = control.history(audit_dir)
+        set_calls = [ev for ev in hist if ev.get("type") == "tool" and ev.get("name") == "set_system_prompt"]
+        assert len(set_calls) == 1
+        assert set_calls[0]["ok"] is True
+        assert set_calls[0]["status"] == "Custom"
+    finally:
+        srv.close()
+
+
+def test_subagent_self_prompt_setting_can_be_disabled_via_settings(client):
+    seen_child_req = []
+
+    def respond(body):
+        text = _last_user_text(body)
+        outputs = _tool_outputs(body)
+        if "LOCKED_CHILD" in text:
+            seen_child_req.append(body)
+            return [say("Child ran with inherited prompt only.")]
+        if "LOCKED_ROOT" in text:
+            if not outputs:
+                return [call("spawn_subagent", 1, task="LOCKED_CHILD", title="Locked worker", wait=True)]
+            return [say("Done.")]
+        return [say("Fallback")]
+
+    srv = FakeResponses([respond] * 6)
+    try:
+        _configure_fake(client.hub.cwd, srv.url)
+        session.save_setting("subagent_self_prompt", False)
+        root_id = _create_root(client, "Locked root")
+        root_ctl = client.hub.controller(root_id)
+
+        status, _ = client.request(f"/api/sessions/{root_id}/message", {"text": "LOCKED_ROOT"})
+        assert status == 200
+        wait_until(lambda: not root_ctl.busy and root_ctl.agent.meta.get("turn", 0) >= 2, timeout=15)
+
+        assert len(seen_child_req) == 1
+        req = seen_child_req[0]
+        assert "set_system_prompt" not in [t["name"] for t in req.get("tools") or []]
+        assert "## Subagent system prompt" not in (req.get("instructions") or "")
     finally:
         srv.close()

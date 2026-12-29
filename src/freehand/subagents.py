@@ -54,6 +54,23 @@ SPECS: list[dict[str, Any]] = [
                     "type": "integer",
                     "description": "Optional maximum model turns before stopping.",
                 },
+                "prompt_preset": {
+                    "type": "string",
+                    "enum": list(prompts.PRESET_ORDER),
+                    "description": (
+                        "Optional built-in system prompt preset for the subagent; defaults to inheriting the "
+                        "parent's prompt."
+                    ),
+                },
+                "system_prompt": {
+                    "type": "string",
+                    "description": (
+                        "Optional custom system prompt for the subagent (FreeHand's runtime instructions are "
+                        "preserved automatically if {transcript_path} is omitted). When neither prompt_preset nor "
+                        "system_prompt is provided, the subagent inherits the parent's prompt and may tailor its "
+                        "own prompt with set_system_prompt."
+                    ),
+                },
             },
             "required": ["task"],
             "additionalProperties": False,
@@ -119,7 +136,45 @@ SPECS: list[dict[str, Any]] = [
     },
 ]
 
-TOOL_NAMES = frozenset(spec["name"] for spec in SPECS)
+SET_SYSTEM_PROMPT_SPEC: dict[str, Any] = {
+    "type": "function",
+    "name": "set_system_prompt",
+    "strict": False,
+    "description": (
+        "Assign yourself a system prompt better suited to your assigned task. Call this at the start of a "
+        "subagent run when a different built-in preset (coding, creative, research) or custom role/task "
+        "instructions will improve how you approach the work. Takes effect immediately on your next model turn "
+        "and preserves FreeHand's framework and tool instructions automatically unless you include {transcript_path}."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "preset": {
+                "type": "string",
+                "enum": list(prompts.PRESET_ORDER),
+                "description": (
+                    "Optional built-in preset to adopt directly, or to use as the base when paired with "
+                    "system_prompt."
+                ),
+            },
+            "system_prompt": {
+                "type": "string",
+                "description": (
+                    "Optional custom system prompt tailored to your assigned task (role, domain expertise, "
+                    "methodology, constraints, output format)."
+                ),
+            },
+            "reason": {
+                "type": "string",
+                "description": "Optional short note explaining why this prompt fits the assigned task.",
+            },
+        },
+        "additionalProperties": False,
+    },
+}
+
+CORE_TOOL_NAMES = frozenset(spec["name"] for spec in SPECS)
+TOOL_NAMES = CORE_TOOL_NAMES | frozenset((SET_SYSTEM_PROMPT_SPEC["name"],))
 
 INHERITED_CONFIG_KEYS = (
     "provider",
@@ -146,6 +201,7 @@ INHERITED_CONFIG_KEYS = (
     "stream_max_retries",
     "stream_idle_timeout_ms",
     "subagent_max_depth",
+    "subagent_self_prompt",
     "pricing_per_token",
 )
 
@@ -275,7 +331,8 @@ class SubagentHost:
 
     def spawn(self, parent_dir: Path, parent_cwd: Path, *, task: str, title: str | None = None,
               model: str | None = None, reasoning_effort: str | None = None, cwd: str | None = None,
-              max_turns: int | None = None, wait: bool = False,
+              max_turns: int | None = None, prompt_preset: str | None = None,
+              system_prompt: str | None = None, wait: bool = False,
               check_cancel: Callable[[], None] | None = None) -> dict[str, Any]:
         parent_cfg = _read_json(parent_dir / "config.json")
         parent_info = _read_json(parent_dir / "session.json")
@@ -298,16 +355,26 @@ class SubagentHost:
 
         overrides = _child_overrides(parent_cfg, model=model, reasoning_effort=reasoning_effort, max_turns=max_turns)
         project = session.project_path(parent_info) is not None
+        explicit_prompt = prompt_preset is not None or system_prompt is not None
+        if explicit_prompt:
+            child_prompt_text, child_effective = prompts.compose_subagent_prompt(
+                preset=prompt_preset, custom=system_prompt, default_path=session.PROMPT,
+            )
+            child_preset = child_effective if child_effective in prompts.PRESET_ORDER else None
+            child_custom = child_prompt_text
+        else:
+            parent_prompt = session.base_prompt(parent_dir) if (parent_dir / "prompt.md").is_file() else None
+            raw_preset = parent_info.get("prompt_preset")
+            child_preset = raw_preset if raw_preset in prompts.PRESET_ORDER else None
+            child_custom = parent_prompt if parent_prompt and parent_prompt.strip() else None
         subagent_info = {
             "parent_id": parent_dir.name,
             "root_id": root_id,
             "depth": depth,
             "task": task[:400],
             "created_at": time.time(),
+            "prompt_source": "parent" if explicit_prompt else "inherited",
         }
-        parent_prompt = session.base_prompt(parent_dir) if (parent_dir / "prompt.md").is_file() else None
-        raw_preset = parent_info.get("prompt_preset")
-        parent_preset = raw_preset if raw_preset in prompts.PRESET_ORDER else None
         child_dir = session.create(
             child_cwd,
             interactive=False,
@@ -315,8 +382,8 @@ class SubagentHost:
             project=project,
             web=self.web,
             subagent=subagent_info,
-            prompt_preset=parent_preset,
-            system_prompt=parent_prompt if parent_prompt and parent_prompt.strip() else None,
+            prompt_preset=child_preset,
+            system_prompt=child_custom,
         )
         chosen_title = session.clean_title(title) if title else session.clip_title(task.splitlines()[0].strip(), 60)
         if chosen_title:
@@ -331,6 +398,8 @@ class SubagentHost:
             return self.wait(parent_dir, child_dir.name, check_cancel=check_cancel, cancel_on_parent_cancel=True)
 
         cfg = child.agent.cfg
+        child_header = _read_json(child_dir / "session.json")
+        eff_preset = str(child_header.get("prompt_preset") or prompts.DEFAULT_PRESET)
         return {
             "id": child_dir.name,
             "title": chosen_title,
@@ -341,6 +410,56 @@ class SubagentHost:
             "depth": depth,
             "model": cfg.get("model"),
             "cwd": str(child_cwd),
+            "prompt_preset": eff_preset,
+            "prompt_label": prompts.label(eff_preset),
+            "prompt_source": subagent_info["prompt_source"],
+        }
+
+    def set_system_prompt(self, session_dir: Path, *, preset: str | None = None,
+                          system_prompt: str | None = None, reason: str | None = None,
+                          reload_prompt: Callable[[], None] | None = None) -> dict[str, Any]:
+        """Allow a subagent session to adopt a task-preferential system prompt live."""
+        meta = session.subagent_meta(session_dir)
+        if not meta:
+            raise ValueError("set_system_prompt is only available to subagent sessions")
+        cfg = _read_json(session_dir / "config.json")
+        if cfg.get("subagent_self_prompt", True) is False:
+            raise ValueError("subagent_self_prompt is disabled for this session")
+        resolved_text, effective_preset = prompts.compose_subagent_prompt(
+            preset=preset, custom=system_prompt, default_path=session.PROMPT,
+        )
+        clean_reason = session.clean_preview(reason, 240) if isinstance(reason, str) and reason.strip() else None
+        header = _read_json(session_dir / "session.json")
+        try:
+            existing_raw = (session_dir / "prompt.md").read_text(encoding="utf-8")
+        except OSError:
+            existing_raw = ""
+        use_web = self.web or session.DISPLAY_NOTE in existing_raw
+        session.update_prompt(
+            session_dir,
+            resolved_text,
+            effective_preset,
+            web=use_web,
+            interactive=bool(header.get("interactive")),
+            include_self_prompt_note=False,
+            prompt_source="self",
+            prompt_reason=clean_reason,
+        )
+        ctl = self._controllers.get(session_dir.name)
+        if ctl is not None:
+            ctl.agent.reload_prompt()
+            ctl.emit({"type": "flags", "state": ctl.state()})
+        elif reload_prompt is not None:
+            reload_prompt()
+        self.notify_ancestors(session_dir.name, force=True)
+        return {
+            "id": session_dir.name,
+            "prompt_preset": effective_preset,
+            "prompt_label": prompts.label(effective_preset),
+            "prompt_source": "self",
+            "reason": clean_reason or "",
+            "applied": True,
+            "chars": len(resolved_text),
         }
 
     def wait(self, parent_dir: Path, child_id: str, *, timeout_s: int = DEFAULT_WAIT_TIMEOUT_S,
@@ -638,6 +757,10 @@ class SubagentHost:
             "status": status,
             "busy": busy,
             "model": cfg.get("model") or "",
+            "prompt_preset": str(header.get("prompt_preset") or prompts.DEFAULT_PRESET),
+            "prompt_label": prompts.label(header.get("prompt_preset")),
+            "prompt_source": str(meta_sub.get("prompt_source") or "inherited") if meta_sub else None,
+            "prompt_reason": str(meta_sub.get("prompt_reason") or "") if meta_sub else "",
             "turns": int(meta.get("turn") or 0),
             "steps": int(meta.get("model_calls") or 0),
             "commands": int(meta.get("bash_calls") or 0),
@@ -716,15 +839,30 @@ class SubagentHost:
 class SubagentTool:
     """Per-session tool adapter attached to ``Agent.subagents``."""
 
-    specs = SPECS
-
-    def __init__(self, session_dir: Path, cwd: Path, host: SubagentHost) -> None:
+    def __init__(self, session_dir: Path, cwd: Path, host: SubagentHost, *,
+                 on_prompt_change: Callable[[], None] | None = None) -> None:
         self.dir = session_dir
         self.cwd = cwd
         self.host = host
+        self._on_prompt_change = on_prompt_change
+        self._is_subagent = session.subagent_meta(session_dir) is not None
+
+    @property
+    def _self_prompt_enabled(self) -> bool:
+        if not self._is_subagent:
+            return False
+        return _read_json(self.dir / "config.json").get("subagent_self_prompt", True) is not False
+
+    @property
+    def specs(self) -> list[dict[str, Any]]:
+        if self._self_prompt_enabled:
+            return [*SPECS, SET_SYSTEM_PROMPT_SPEC]
+        return list(SPECS)
 
     def handles(self, name: str | None) -> bool:
-        return name in TOOL_NAMES
+        if name == SET_SYSTEM_PROMPT_SPEC["name"]:
+            return self._self_prompt_enabled
+        return name in CORE_TOOL_NAMES
 
     def __call__(self, name: str, args: Any, check_cancel: Callable[[], None] | None = None) -> str:
         try:
@@ -751,6 +889,12 @@ class SubagentTool:
                 cwd = payload.get("cwd")
                 if cwd is not None and not isinstance(cwd, str):
                     raise ValueError("cwd must be a string")
+                prompt_preset = payload.get("prompt_preset")
+                if prompt_preset is not None and not isinstance(prompt_preset, str):
+                    raise ValueError("prompt_preset must be a string")
+                system_prompt = payload.get("system_prompt")
+                if system_prompt is not None and not isinstance(system_prompt, str):
+                    raise ValueError("system_prompt must be a string")
                 wait = payload.get("wait", False)
                 if type(wait) is not bool:
                     raise ValueError("wait must be a boolean")
@@ -763,8 +907,28 @@ class SubagentTool:
                     reasoning_effort=effort.strip() if isinstance(effort, str) and effort.strip() else None,
                     cwd=cwd.strip() if isinstance(cwd, str) and cwd.strip() else None,
                     max_turns=max_turns,
+                    prompt_preset=(prompt_preset.strip()
+                                   if isinstance(prompt_preset, str) and prompt_preset.strip() else None),
+                    system_prompt=system_prompt,
                     wait=wait,
                     check_cancel=check_cancel,
+                )
+            elif name == "set_system_prompt":
+                preset = payload.get("preset")
+                if preset is not None and not isinstance(preset, str):
+                    raise ValueError("preset must be a string")
+                system_prompt = payload.get("system_prompt")
+                if system_prompt is not None and not isinstance(system_prompt, str):
+                    raise ValueError("system_prompt must be a string")
+                reason = payload.get("reason")
+                if reason is not None and not isinstance(reason, str):
+                    raise ValueError("reason must be a string")
+                result = self.host.set_system_prompt(
+                    self.dir,
+                    preset=preset.strip() if isinstance(preset, str) and preset.strip() else None,
+                    system_prompt=system_prompt,
+                    reason=reason,
+                    reload_prompt=self._on_prompt_change,
                 )
             elif name == "list_subagents":
                 include = payload.get("include_descendants", True)

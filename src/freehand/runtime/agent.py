@@ -975,7 +975,7 @@ class Agent:
             if not isinstance(data, dict):
                 raise ValueError("config.json must be a JSON object")
             _compaction.validate(data.get("compaction"))
-            for key in ("progress_updates", "request_user_input"):
+            for key in ("progress_updates", "request_user_input", "subagent_self_prompt"):
                 if key in data and type(data[key]) is not bool:
                     raise ValueError(f"{key} must be true or false")
         except Exception as exc:  # noqa: BLE001
@@ -1009,6 +1009,12 @@ class Agent:
                 self.prompt = self.prompt.replace("Tool: bash.", f"Tools: {', '.join(names)}.", 1)
         if self.cfg.get("progress_updates") is True:
             self.prompt += _progress.PROMPT
+
+    def reload_prompt(self) -> None:
+        """Reload prompt.md into memory and drop stale prefix-cache state for the next model call."""
+        self.load_prompt()
+        self.request_ends = []
+        self._last_wire, self._keepalive_off = None, False
 
     def switch_api(self, model: str, provider: str, **settings: Any) -> None:
         """Interactive, between turns: move the session to another API (a /model pick of a model that another API

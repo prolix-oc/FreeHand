@@ -7512,8 +7512,12 @@ const showContext = guard(async ({ silent = false } = {}) => {
     const info = promptStats(data.prompt);
     sum.append(el("span", "", "System prompt"),
                el("span", "ctx-prompt-badge", data.prompt_label || "Coding"),
+               ...(data.prompt_source === "self" ? [el("span", "ctx-prompt-badge", "Self-assigned")] : []),
                el("span", "ctx-prompt-tok", `~${info.approxTokens} tokens`));
     const body = el("div", "ctx-prompt-body");
+    if (data.prompt_reason) {
+      body.append(el("div", "ctx-prompt-reason", data.prompt_reason));
+    }
     body.append(el("pre", "ctx-prompt-text", data.prompt.trimEnd()));
     const actions = el("div", "ctx-prompt-actions");
     const customize = el("button", "btn", "Customize for new conversations");

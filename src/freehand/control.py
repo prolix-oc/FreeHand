@@ -64,6 +64,11 @@ def doing(event: dict[str, Any], was: dict[str, Any] | None) -> dict[str, Any] |
                 "wait_subagent": "Waiting on subagent",
                 "list_subagents": "Checking subagents",
                 "stop_subagent": "Stopping subagent",
+                "set_system_prompt": (
+                    f"Setting system prompt: {prompts.label(args.get('preset'))}"
+                    if args.get("preset") and not args.get("system_prompt")
+                    else "Setting tailored system prompt"
+                ),
             }[name]
             return {"kind": "tool", "text": sub_label, "label": sub_label}
         return {"kind": "tool", "text": name, **label}
@@ -346,6 +351,9 @@ def _parse_subagent_result(name: str, raw: str) -> dict[str, Any]:
         stopped = parsed.get("stopped") or []
         status = f"stopped {len(stopped)}" if stopped else "idle"
         return {"output": clip(raw), "ok": True, "status": status, "subagent_result": parsed}
+    if name == "set_system_prompt":
+        lbl = str(parsed.get("prompt_label") or prompts.label(parsed.get("prompt_preset")))
+        return {"output": clip(raw), "ok": True, "status": lbl, "subagent_result": parsed}
     st = str(parsed.get("status") or ("running" if parsed.get("busy") else "done"))
     if parsed.get("timed_out"):
         st = "timeout"
@@ -367,7 +375,9 @@ class Controller:
         self.subagents_host = subagents_host
         self.is_subagent = session.subagent_meta(session_dir) is not None
         if subagents_host is not None:
-            self.agent.subagents = subagents.SubagentTool(session_dir, cwd, subagents_host)
+            self.agent.subagents = subagents.SubagentTool(
+                session_dir, cwd, subagents_host, on_prompt_change=self.agent.reload_prompt,
+            )
         self.agent.log_to_stderr = False
         self.agent.observer = self.observe
         self.agent.steerable = True                # someone types here: a message can steer a running response
@@ -1532,9 +1542,12 @@ class Controller:
             r["tokens"] = round(tokens * r["chars"] / total) if tokens else round(r["chars"] / 4)
         info = session.info(self.dir)
         preset = info.get("prompt_preset") or prompts.DEFAULT_PRESET
+        sub = info.get("subagent") if isinstance(info.get("subagent"), dict) else None
         return {"items": rows, "tokens": tokens, "window": self.agent.cfg.get("context_window"),
                 "path": str(self.dir / "transcript.json"),
                 "prompt_preset": preset, "prompt_label": prompts.label(preset),
+                "prompt_source": str(sub.get("prompt_source") or "inherited") if sub else None,
+                "prompt_reason": str(sub.get("prompt_reason") or "") if sub else "",
                 "prompt": session.base_prompt(self.dir),
                 "usage": self._usage_summary(include_breakdown=True)}
 

@@ -9,6 +9,25 @@ DEFAULT_PRESET = "coding"
 PRESET_ORDER = ("coding", "creative", "research")
 PROMPT_MAX_BYTES = 100_000
 
+SUBAGENT_FRAMEWORK_SUFFIX = (
+    "\n"
+    "You run inside a minimal framework: one loop that sends this conversation to you, executes the tools "
+    "you call, and appends their results. Nothing else is decided for you. How you approach the task, "
+    "how you use your context, and so on are all yours to manage.\n"
+    "\n"
+    "Tool: bash.\n"
+    "\n"
+    "Your editable context is stored in {transcript_path}. The framework writes it after every turn. "
+    "You can edit it to remove, shorten or reorganize anything; if the file changes, your version is what "
+    "gets sent next. Good context management should reduce overhead and remove irrelevant information from "
+    "the context so you can stay more focused and do better work. To view an image, add it as {image_part} "
+    "to {transcript_path}; you will see it on the next turn.\n"
+    "\n"
+    "After each turn the framework appends one line with the turn number, the current context size, tokens "
+    "and cost so far, and elapsed time. When the task is done, reply without calling a tool: that reply "
+    "ends the task, so say what was produced and where.\n"
+)
+
 CREATIVE_PROMPT = (
     "You are a creative writing collaborator. You work with the author on fiction, essays, scripts, "
     "worldbuilding, and revision—bringing care for voice, imagery, pacing, structure, and originality. "
@@ -189,11 +208,44 @@ def summary(settings: dict[str, Any] | None = None, *, default_path: Path | None
     }
 
 
-def strip_session_notes(text: str, *, display_note: str, interactive_note: str) -> str:
-    """Remove trailing interface notes appended by session.create() to recover the base prompt."""
+def compose_subagent_prompt(*, preset: str | None = None, custom: str | None = None,
+                            default_path: Path | None = None) -> tuple[str, str]:
+    """Build *(base_prompt_text, effective_preset_id)* for a subagent prompt assignment.
+
+    Accepts a built-in *preset*, a task-tailored *custom* prompt, or both. When *custom* omits
+    ``{transcript_path}``, FreeHand's framework and tool contract is preserved automatically so the
+    subagent keeps transcript-editing, image, and tool-loop instructions.
+    """
+    if preset is None and custom is None:
+        raise ValueError("Provide a preset or custom system_prompt.")
+    if custom is None:
+        chosen = validate_preset(preset)
+        return preset_text(chosen, default_path=default_path), chosen
+    normalized = validate_custom_prompt(custom)
+    preferred = validate_preset(preset) if preset is not None else None
+    matched = _matching_preset(normalized, preferred, default_path=default_path)
+    if matched is not None:
+        return preset_text(matched, default_path=default_path), matched
+    if "{transcript_path}" in normalized:
+        return normalized, "custom"
+    if preferred is not None:
+        base = normalize_prompt(preset_text(preferred, default_path=default_path))
+        combined = validate_custom_prompt(f"{base}\n## Task-specific instructions\n\n{normalized}")
+        return combined, "custom"
+    combined = validate_custom_prompt(normalized + SUBAGENT_FRAMEWORK_SUFFIX)
+    return combined, "custom"
+
+
+def strip_session_notes(text: str, *, display_note: str, interactive_note: str,
+                        extra_notes: tuple[str, ...] = ()) -> str:
+    """Remove trailing harness notes appended by session.create() to recover the base prompt."""
     out = text
-    if interactive_note and out.endswith(interactive_note):
-        out = out[:-len(interactive_note)]
-    if display_note and out.endswith(display_note):
-        out = out[:-len(display_note)]
+    notes = (*extra_notes, interactive_note, display_note)
+    changed = True
+    while changed:
+        changed = False
+        for note in notes:
+            if note and out.endswith(note):
+                out = out[:-len(note)]
+                changed = True
     return out

@@ -235,6 +235,10 @@
       "description": "Custom base system prompt text for new sessions. Overrides system_prompt_preset when set.",
       "type": ["string", "null"], "default": null
     },
+    "subagent_self_prompt": {
+      "description": "Allow spawned subagents to assign themselves a task-preferential system prompt via set_system_prompt.",
+      "type": "boolean", "default": true
+    },
     "instruction_fallbacks": {
       "description": "Alternative instruction files if AGENTS.md is absent. Use [] to disable.",
       "type": "array", "items": { "type": "string" }, "default": ["CLAUDE.md"]

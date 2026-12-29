@@ -1,7 +1,7 @@
 // Subagent navigation, recursive tree drawer, inline spawn cards, and sidebar tree sync.
 "use strict";
 (() => {
-  const TOOL_NAMES = new Set(["spawn_subagent", "list_subagents", "wait_subagent", "stop_subagent"]);
+  const TOOL_NAMES = new Set(["spawn_subagent", "list_subagents", "wait_subagent", "stop_subagent", "set_system_prompt"]);
   const cache = new Map();       // root_id or session_id -> tree payload
   const expanded = new Set();    // root session IDs expanded in the sidebar
   const pending = new Map();     // sid -> in-flight promise
@@ -253,6 +253,11 @@
 
     const metaParts = [];
     if (node.model && typeof modelLabel === "function") metaParts.push(modelLabel(node.model));
+    if (node.depth > 0 && node.prompt_source === "self") {
+      metaParts.push(`Self-prompt: ${node.prompt_label || "Custom"}`);
+    } else if (node.depth > 0 && node.prompt_source === "parent") {
+      metaParts.push(`Prompt: ${node.prompt_label || "Custom"}`);
+    }
     if (node.turns) metaParts.push(plural(node.turns, "turn"));
     if (node.context_tokens) {
       metaParts.push(node.context_window ? `${tokens(node.context_tokens)}/${tokens(node.context_window)}`
@@ -390,6 +395,8 @@
       ? (args?.title || String(args?.task || "").split("\n")[0].slice(0, 72) || "Subagent")
       : name === "wait_subagent" ? "Wait for subagent"
       : name === "stop_subagent" ? "Stop subagent"
+      : name === "set_system_prompt" ? (args?.preset && !args?.system_prompt
+        ? `Set system prompt (${args.preset})` : "Set tailored system prompt")
       : "List subagents";
     const labelWrap = el("span", "cmd description sub-tool-label");
     labelWrap.append(icon("agents"), el("span", "sub-tool-title", title));
@@ -490,6 +497,22 @@
     } else if (parsed && tool.name === "list_subagents") {
       fillCard(tool.box, parsed);
       tool.box.open = data.ok === false;
+    } else if (parsed && tool.name === "set_system_prompt") {
+      if (tool.card && data.ok !== false) {
+        tool.card.hidden = false;
+        tool.cardHead.replaceChildren(
+          el("span", "sub-inline-title", `Adopted ${parsed.prompt_label || "Custom"} system prompt`),
+        );
+        const reason = String(parsed.reason || "").trim();
+        tool.cardPreview.textContent = reason;
+        tool.cardPreview.hidden = !reason;
+        tool.cardMeta.textContent = parsed.chars ? `${parsed.chars.toLocaleString()} chars · self-assigned` : "self-assigned";
+        tool.cardMeta.hidden = false;
+      }
+      tool.box.open = data.ok === false;
+      if (data.ok !== false && !view.replaying) {
+        invalidate(view.session);
+      }
     } else if (data.ok === false) {
       tool.box.open = true;
     }
