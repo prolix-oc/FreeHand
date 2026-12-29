@@ -1050,9 +1050,11 @@ def cmd_acp(args: argparse.Namespace) -> int:
 def cmd_web(args: argparse.Namespace) -> int:
     """The interface in a browser window (or, with --json, for the desktop app that starts this)."""
     from freehand import daemon, html_preview, server
-    if (args.daemon or args.background) and (args.host != "127.0.0.1" or args.allow_host or args.persist_token):
-        print("--host, --allow-host, and --persist-token cannot be used with --background or --daemon.",
-              file=sys.stderr)
+    if (args.daemon or args.background) and (
+        args.host != "127.0.0.1" or args.allow_host or args.allow_origin or args.persist_token
+    ):
+        print("--host, --allow-host, --allow-origin, and --persist-token cannot be used with "
+              "--background or --daemon.", file=sys.stderr)
         return 1
     if args.daemon:
         return daemon.serve(Path.cwd())
@@ -1065,7 +1067,8 @@ def cmd_web(args: argparse.Namespace) -> int:
         return 0
     try:
         token = server.load_or_create_token() if args.persist_token else None
-        httpd, hub = server.make_server(Path.cwd(), args.port, host=args.host, allow_hosts=args.allow_host, token=token)
+        httpd, hub = server.make_server(Path.cwd(), args.port, host=args.host, allow_hosts=args.allow_host,
+                                        allow_origins=args.allow_origin, token=token)
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 1
@@ -1516,6 +1519,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="address to listen on (default: 127.0.0.1; use a LAN IP or 0.0.0.0 for local network access)")
     p.add_argument("--allow-host", action="append", default=[], metavar="HOST",
                    help="extra hostname or IP accepted in Host/Origin headers (repeatable, e.g. my-mac.local)")
+    p.add_argument("--allow-origin", action="append", default=[], metavar="ORIGIN",
+                   help="extra origin accepted behind a reverse proxy (repeatable, e.g. https://host.ts.net)")
     p.add_argument("--port", type=int, default=0, help="port to listen on (default: any free one)")
     p.add_argument("--persist-token", action="store_true",
                    help="reuse ~/.freehand/web-token across restarts (delete it to rotate)")

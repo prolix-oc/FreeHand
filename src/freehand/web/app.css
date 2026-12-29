@@ -2349,3 +2349,8 @@ dialog.settings .prompt-editor { min-height: 210px; line-height: 1.6; }
                    white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow-y: auto; }
 .ctx-prompt-actions { display: flex; justify-content: flex-end; margin-top: 10px; }
 .ctx-prompt-actions .btn { font-size: var(--text-s); }
+.sign-in-form { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.sign-in-input { width: 100%; height: 36px; padding: 0 11px; border: 1px solid var(--hair);
+                 border-radius: var(--radius-m); background: var(--bg); color: var(--ink);
+                 font: var(--text-m)/1.4 var(--mono); }
+.sign-in-error { margin: 0; font-size: var(--text-s); color: var(--red); }

@@ -17,7 +17,13 @@
     const query = params.toString();
     history.replaceState(null, "", location.pathname + (query ? `?${query}` : "") + location.hash);
   }
-  const token = given || stored();
+  let token = given || stored();
+  window.freehandHasToken = () => Boolean(token);
+  window.freehandSetToken = (next) => {
+    token = String(next || "").trim();
+    try { localStorage.setItem(KEY, token); } catch { /* storage refused: keep it in memory */ }
+    try { sessionStorage.setItem(KEY, token); } catch { /* storage refused: keep it in memory */ }
+  };
   window.freehandAuthHeaders = () => ({ Authorization: `Bearer ${token}` });
   // state.js needs the saved UI state before app.js reads it. One blocking local ticket request keeps that order
   // and avoids putting the session token in the script URL.

@@ -43,14 +43,15 @@ from typing import Any, Callable, Literal
 from freehand import (__version__, attachments, connections, export, mcp, modelicons, prompts, session,
                       session_search, snapshots, subagents, ui, usercommands, workbench)
 from freehand.control import IMAGES_MAX, ControlError, Controller, history
-from freehand.html_preview import (HTML_FILES, HTMLPreviews, allowed_host, format_host, make_http_server,
-                                   normalize_host, preferred_lan_ip)
+from freehand.html_preview import (HTML_FILES, HTMLPreviews, allowed_host, format_host, format_origin,
+                                   make_http_server, normalize_host, parse_origin, preferred_lan_ip)
 from freehand.runtime import auth, imagefiles, osutil, providers
 from freehand.runtime.agent import Resume, plan_signs
 
 WEB = Path(__file__).resolve().parent / "web"
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-         ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml"}
+         ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml",
+         ".webmanifest": "application/manifest+json; charset=utf-8"}
 # every file of the page, by the address it is asked for at, read once: the page a server hands out is the one it
 # was started with, so an update on disk does not pair a new page with the old API until the server restarts
 STATIC = {"/" + ("" if p.name == "index.html" else p.name): (p.read_bytes(), TYPES[p.suffix])
@@ -346,10 +347,11 @@ class Hub:
     """What one server process holds: the token, the folder it was started in, and the sessions it has open."""
 
     def __init__(self, cwd: Path, *, bind_host: str = "127.0.0.1", allow_hosts: Iterable[str] = (),
-                 token: str | None = None) -> None:
+                 allow_origins: Iterable[str] = (), token: str | None = None) -> None:
         self.cwd = cwd.resolve()
         self.bind_host = normalize_host(bind_host)
         self.allow_hosts = frozenset(normalize_host(raw) for raw in allow_hosts)
+        self.allow_origins = frozenset(parse_origin(raw) for raw in allow_origins)
         if token is not None:
             if not token or any(ch.isspace() for ch in token):
                 raise ValueError("Invalid web server token.")
@@ -1002,6 +1004,8 @@ def unexpected(exc: Exception) -> dict[str, Any]:
 class Handler(BaseHTTPRequestHandler):
     server_version = "freehand"
     protocol_version = "HTTP/1.1"
+    # Bound idle keep-alive sockets and half-open mobile/PWA SSE writes so threads and listeners drain.
+    timeout = 30
     hub: Hub
 
     def log_message(self, *args: Any) -> None:     # the terminal that started the server stays quiet
@@ -1010,7 +1014,7 @@ class Handler(BaseHTTPRequestHandler):
     # ---- who is asking -------------------------------------------------------------------------------------------- #
     def _matched_host(self) -> str | None:
         return allowed_host(self.headers.get("Host", ""), self.server.server_address[1],
-                            self.hub.bind_host, self.hub.allow_hosts, self.connection)
+                            self.hub.bind_host, self.hub.allow_hosts, self.connection, self.hub.allow_origins)
 
     def own_origin(self) -> set[str]:
         matched = self._matched_host()
@@ -1020,6 +1024,9 @@ class Handler(BaseHTTPRequestHandler):
         origins = {f"http://{matched}:{port}"}
         if port == 80:
             origins.add(f"http://{matched}")
+        for origin in self.hub.allow_origins:
+            if format_host(origin[1]) == matched:
+                origins.add(format_origin(origin))
         return origins
 
     def own_host(self) -> bool:
@@ -1671,9 +1678,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def make_server(cwd: Path, port: int = 0, host: str = "127.0.0.1",
-                allow_hosts: Iterable[str] = (), token: str | None = None) -> tuple[ThreadingHTTPServer, Hub]:
+                allow_hosts: Iterable[str] = (), allow_origins: Iterable[str] = (),
+                token: str | None = None) -> tuple[ThreadingHTTPServer, Hub]:
     bind_host = normalize_host(host)
-    hub = Hub(cwd, bind_host=bind_host, allow_hosts=allow_hosts, token=token)
+    hub = Hub(cwd, bind_host=bind_host, allow_hosts=allow_hosts, allow_origins=allow_origins, token=token)
     session.sync_catalog_later()
     handler = type("FreehandHandler", (Handler,), {"hub": hub})
     httpd = make_http_server(bind_host, port, handler)

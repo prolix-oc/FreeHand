@@ -71,10 +71,34 @@ def local_socket_host(conn: socket.socket) -> str | None:
     return str(ip)
 
 
-def parse_host_header(header: str) -> tuple[str, int] | None:
+def parse_origin(raw: str) -> tuple[str, str, int]:
+    parts = urlsplit(raw.strip())
+    if (parts.scheme not in ("http", "https") or not parts.netloc or parts.path not in ("", "/")
+            or parts.query or parts.fragment or parts.username is not None or parts.password is not None):
+        raise ValueError(f"Invalid origin {raw!r} (expected http(s)://host[:port]).")
+    try:
+        raw_port = parts.port
+    except ValueError:
+        raise ValueError(f"Invalid origin {raw!r} (bad port).") from None
+    host = normalize_host(parts.hostname or "")
+    port = raw_port if raw_port is not None else (443 if parts.scheme == "https" else 80)
+    if not 1 <= port <= 65535:
+        raise ValueError(f"Invalid origin {raw!r} (bad port).")
+    return parts.scheme, host, port
+
+
+def format_origin(origin: tuple[str, str, int]) -> str:
+    scheme, host, port = origin
+    default_port = 443 if scheme == "https" else 80
+    suffix = "" if port == default_port else f":{port}"
+    return f"{scheme}://{format_host(host)}{suffix}"
+
+
+def _parse_host_parts(header: str) -> tuple[str, int, bool] | None:
     value = header.strip()
     if not value or any(ch.isspace() or ch in "/\\@?#" for ch in value):
         return None
+    explicit_port = False
     if value.startswith("["):
         end = value.find("]")
         if end < 0:
@@ -83,7 +107,7 @@ def parse_host_header(header: str) -> tuple[str, int] | None:
         if not rest:
             port = 80
         elif rest.startswith(":") and rest[1:].isascii() and rest[1:].isdigit():
-            port = int(rest[1:])
+            port, explicit_port = int(rest[1:]), True
         else:
             return None
         try:
@@ -97,7 +121,7 @@ def parse_host_header(header: str) -> tuple[str, int] | None:
         raw_host, raw_port = value.rsplit(":", 1)
         if not raw_host or ":" in raw_host or not (raw_port.isascii() and raw_port.isdigit()):
             return None
-        port = int(raw_port)
+        port, explicit_port = int(raw_port), True
         try:
             host = normalize_host(raw_host)
         except ValueError:
@@ -110,15 +134,27 @@ def parse_host_header(header: str) -> tuple[str, int] | None:
             return None
     if not 1 <= port <= 65535:
         return None
-    return host, port
+    return host, port, explicit_port
+
+
+def parse_host_header(header: str) -> tuple[str, int] | None:
+    parsed = _parse_host_parts(header)
+    return None if parsed is None else (parsed[0], parsed[1])
 
 
 def allowed_host(header: str, port: int, bind_host: str, allow_hosts: frozenset[str] = frozenset(),
-                 conn: socket.socket | None = None) -> str | None:
-    parsed = parse_host_header(header)
-    if parsed is None or parsed[1] != port:
+                 conn: socket.socket | None = None,
+                 allow_origins: frozenset[tuple[str, str, int]] = frozenset()) -> str | None:
+    parsed = _parse_host_parts(header)
+    if parsed is None:
         return None
-    req_host = parsed[0]
+    req_host, req_port, explicit_port = parsed
+    if req_port != port:
+        for _, origin_host, origin_port in allow_origins:
+            if req_host == origin_host and (req_port == origin_port
+                                            or (not explicit_port and origin_port in (80, 443))):
+                return format_host(req_host)
+        return None
     allowed = set(allow_hosts)
     if is_wildcard_host(bind_host):
         allowed.update(("localhost", "127.0.0.1"))
@@ -131,6 +167,9 @@ def allowed_host(header: str, port: int, bind_host: str, allow_hosts: frozenset[
         allowed.add(bind_host)
         if is_loopback_host(bind_host):
             allowed.add("localhost")
+    for _, origin_host, origin_port in allow_origins:
+        if origin_port == port:
+            allowed.add(origin_host)
     return format_host(req_host) if req_host in allowed else None
 
 
@@ -152,7 +191,12 @@ def preferred_lan_ip(bind_host: str) -> str:
     return "::1" if bind_host == "::" else "127.0.0.1"
 
 
-class _IPv6ThreadingHTTPServer(ThreadingHTTPServer):
+class _FreehandHTTPServer(ThreadingHTTPServer):
+    # Waking PWAs burst static, API, and SSE sockets together; the stdlib default (5) drops connections.
+    request_queue_size = 64
+
+
+class _IPv6ThreadingHTTPServer(_FreehandHTTPServer):
     address_family = socket.AF_INET6
 
     def __init__(self, server_address: tuple[str, int], handler: type[BaseHTTPRequestHandler],
@@ -180,10 +224,10 @@ def make_http_server(host: str, port: int, handler: type[BaseHTTPRequestHandler]
             family = socket.AF_INET
         if family == socket.AF_INET6:
             return _IPv6ThreadingHTTPServer((normalized, port), handler)
-        return ThreadingHTTPServer((normalized, port), handler)
+        return _FreehandHTTPServer((normalized, port), handler)
     if isinstance(ip, ipaddress.IPv6Address):
         return _IPv6ThreadingHTTPServer((normalized, port), handler, dual_stack=(normalized == "::"))
-    return ThreadingHTTPServer((normalized, port), handler)
+    return _FreehandHTTPServer((normalized, port), handler)
 
 
 class HTMLPreviews:

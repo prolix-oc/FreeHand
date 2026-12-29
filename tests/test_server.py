@@ -561,6 +561,18 @@ def test_web_command_warns_for_lan_bind_and_rejects_daemon_host_flags(tmp_path):
     )
     assert refused_token.returncode != 0 and "--persist-token" in refused_token.stderr
 
+    refused_origin = subprocess.run(
+        [sys.executable, "-m", "freehand", "web", "--background", "--allow-origin", "https://devbox.ts.net"],
+        cwd=tmp_path, capture_output=True, text=True, timeout=20,
+    )
+    assert refused_origin.returncode != 0 and "--allow-origin" in refused_origin.stderr
+
+    bad_origin = subprocess.run(
+        [sys.executable, "-m", "freehand", "web", "--allow-origin", "ftp://devbox.ts.net", "--no-open"],
+        cwd=tmp_path, capture_output=True, text=True, timeout=20,
+    )
+    assert bad_origin.returncode != 0 and "Invalid origin" in bad_origin.stderr
+
     invalid = subprocess.run(
         [sys.executable, "-m", "freehand", "web", "--host", "dev.local:8080", "--no-open"],
         cwd=tmp_path, capture_output=True, text=True, timeout=20,
@@ -623,6 +635,86 @@ def test_persistent_web_token_reuses_token_and_checks_permissions(tmp_path):
             proc.terminate()
             proc.wait(20)
     assert tokens[0] == tokens[1] == token_file.read_text(encoding="utf-8").strip()
+
+
+def test_reverse_proxy_origins_manifest_and_auth_setter(tmp_path):
+    from freehand import html_preview
+
+    assert html_preview.format_origin(html_preview.parse_origin("https://DevBox.ts.net/")) == "https://devbox.ts.net"
+    assert html_preview.format_origin(html_preview.parse_origin("https://devbox.ts.net:8443")) \
+        == "https://devbox.ts.net:8443"
+    for bad in ("", "devbox.ts.net", "ftp://devbox.ts.net", "https://devbox.ts.net/app",
+                "https://u:p@devbox.ts.net", "https://devbox.ts.net?x=1", "https://devbox.ts.net:bad"):
+        with pytest.raises(ValueError):
+            html_preview.parse_origin(bad)
+
+    httpd, hub = server.make_server(tmp_path, 0, host="127.0.0.1", allow_origins=("https://devbox.ts.net",))
+    assert server.Handler.timeout == 30
+    assert httpd.request_queue_size == 64
+    thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    thread.start()
+    port = httpd.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    try:
+        def get(path, host=None, origin=None, token=True):
+            headers = {}
+            if host is not None:
+                headers["Host"] = host
+            if origin is not None:
+                headers["Origin"] = origin
+            if token:
+                headers["Authorization"] = f"Bearer {hub.token}"
+            req = urllib.request.Request(base + path, headers=headers)
+            try:
+                with urllib.request.urlopen(req, timeout=20) as resp:
+                    return resp.status, resp.headers, resp.read()
+            except urllib.error.HTTPError as exc:
+                return exc.code, exc.headers, exc.read()
+
+        status, headers, page = get("/", host="devbox.ts.net", token=False)
+        assert status == 200 and b'href="/manifest.webmanifest"' in page
+        status, headers, body = get("/manifest.webmanifest", host="devbox.ts.net", token=False)
+        assert status == 200 and headers["Content-Type"] == "application/manifest+json; charset=utf-8"
+        manifest = json.loads(body)
+        assert manifest["start_url"] == "/" and "token" not in body.decode()
+
+        assert get("/api/state", host="devbox.ts.net", origin="https://devbox.ts.net")[0] == 200
+        assert get("/api/state", host="devbox.ts.net:443", origin="https://devbox.ts.net")[0] == 200
+        assert get("/api/state", host="devbox.ts.net:9999", origin="https://devbox.ts.net")[0] == 403
+        assert get("/api/state", host=f"127.0.0.1:{port}", origin="https://devbox.ts.net")[0] == 403
+        assert get("/api/state", host="devbox.ts.net", origin="https://evil.example")[0] == 403
+        assert get("/api/state", host="evil.example")[0] == 403
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(5)
+
+    auth_js = (server.WEB / "auth.js").read_text(encoding="utf-8")
+    result = node(f"""
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const makeStore = () => {{
+  const map = new Map();
+  return {{ getItem: (k) => map.get(k) ?? null, setItem: (k, v) => map.set(k, String(v)) }};
+}};
+const localStorage = makeStore(), sessionStorage = makeStore();
+const ctx = vm.createContext({{
+  URLSearchParams, localStorage, sessionStorage,
+  location: {{ search: "", pathname: "/", hash: "" }},
+  history: {{ replaceState() {{}} }},
+  XMLHttpRequest: function() {{ throw new Error("unexpected xhr"); }},
+  document: {{ write() {{}} }},
+}});
+ctx.window = ctx;
+vm.runInContext({json.dumps(auth_js)}, ctx);
+assert.equal(ctx.freehandHasToken(), false);
+ctx.freehandSetToken("  paired-token  ");
+assert.equal(ctx.freehandHasToken(), true);
+assert.equal(ctx.freehandAuthHeaders().Authorization, "Bearer paired-token");
+assert.equal(localStorage.getItem("freehandAuthToken"), "paired-token");
+assert.equal(sessionStorage.getItem("freehandAuthToken"), "paired-token");
+""")
+    assert result.returncode == 0
 
 
 def test_the_web_command_prints_its_address_as_json_and_stops_on_an_interrupt(tmp_path):

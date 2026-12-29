@@ -109,9 +109,80 @@ view.next = recall("next", null);                     // the model and effort pi
 // One fetch's answer, as api() and the group fetches both read one: a 401/403 is the page outliving its server
 // (STALE), anything else not-ok raises the server's message. The group fetches share this so they cannot show
 // "The request failed." where api() would say the page is stale. Not named "answer": tests assign that global.
+let signInOpen = false;
+function extractToken(raw) {
+  const text = String(raw || "").trim();
+  if (!text) return "";
+  try {
+    const parsed = new URL(text);
+    const fromURL = parsed.searchParams.get("token");
+    if (fromURL) return fromURL.trim();
+  } catch { /* plain token, not a URL */ }
+  return text;
+}
+function showSignIn(reason = "") {
+  if (desktop || signInOpen || typeof dialog === "undefined" || typeof window.freehandHasToken !== "function") return;
+  signInOpen = true;
+  openDialog((box, done) => {
+    box.append(el("h2", "", "Connect to Freehand"));
+    box.append(el("p", "", reason || "Paste the token or full address printed by `freehand web`."));
+    const form = el("form", "sign-in-form");
+    const field = el("input", "sign-in-input");
+    field.type = "password";
+    field.autocomplete = "off";
+    field.spellcheck = false;
+    field.placeholder = "Token or http(s)://…/?token=…";
+    field.setAttribute("aria-label", "Access token");
+    const problem = el("p", "sign-in-error");
+    problem.hidden = true;
+    const row = el("div", "row");
+    const submit = el("button", "btn ink", "Sign in");
+    submit.type = "submit";
+    row.append(submit);
+    form.append(field, problem, row);
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const candidate = extractToken(field.value);
+      if (!candidate) {
+        problem.textContent = "Enter the token from `freehand web`.";
+        problem.hidden = false;
+        field.focus();
+        return;
+      }
+      submit.disabled = true;
+      problem.hidden = true;
+      try {
+        const response = await fetch("/api/ping", { headers: { Authorization: `Bearer ${candidate}` } });
+        if (response.ok) {
+          window.freehandSetToken?.(candidate);
+          done(true);
+          location.reload();
+          return;
+        }
+        problem.textContent = (response.status === 401 || response.status === 403)
+          ? "That token was not accepted by this server."
+          : `The server answered ${response.status}.`;
+      } catch {
+        problem.textContent = GONE;
+      }
+      problem.hidden = false;
+      submit.disabled = false;
+      field.focus();
+    });
+    box.append(form);
+    setTimeout(() => field.focus());
+  }).finally(() => {
+    signInOpen = false;
+    if (!window.freehandHasToken?.()) notice(STALE);
+  });
+}
+
 const readResponse = async (response) => {
   const data = await response.json().catch(() => ({ error: `The server answered ${response.status}.` }));
-  if (response.status === 401 || response.status === 403) throw Object.assign(new Error(STALE), { code: "stale" });
+  if (response.status === 401 || response.status === 403) {
+    showSignIn("This browser's sign-in is no longer valid. Paste the current token or address from `freehand web`.");
+    throw Object.assign(new Error(STALE), { code: "stale" });
+  }
   if (!response.ok) {
     throw Object.assign(new Error(data.error || "The request failed."), data, { httpStatus: response.status });
   }
@@ -5133,12 +5204,16 @@ async function openSession(id, carry = false, onOpen) {
       ready();
     };
     stream.onerror = () => {
-      if (greeted && view.stream === stream && typeof notice === "function") {
+      if (view.stream === stream && stream.readyState === EventSource.CLOSED) {
+        if (typeof notice === "function") {
+          view.reconnecting = true;
+          notice("Connection interrupted — reconnecting…");
+        }
+        // The browser gives up on non-200 (expired ticket or restart): probe /api/ping and recover or sign in.
+        watchServer(id, stream);
+      } else if (greeted && view.stream === stream && typeof notice === "function") {
         view.reconnecting = true;
         notice("Connection interrupted — reconnecting…");
-        // The browser gives up when the server refuses (it restarted with a new address) and keeps trying while it
-        // is gone: either way, ask the server, and say what the person can do, or pick up again once it is back.
-        if (stream.readyState === EventSource.CLOSED) watchServer(id, stream);
       }
       ready();
     };
@@ -5159,7 +5234,7 @@ function watchServer(id, stream) {
     } catch (err) {
       if (view.stream !== stream || view.session !== id) return;
       notice(err.message);
-      if (err.code === "gone") setTimeout(check, 3000);
+      if (err.code === "gone" || err.code === "timeout") setTimeout(check, 3000);
     }
   };
   setTimeout(check, 1000);
@@ -8898,13 +8973,20 @@ if (desktop && desktop.onCommand) {                   // the application menu's 
   });
 }
 
+function resumeStream() {
+  if (view.session && (!view.stream || view.stream.readyState === EventSource.CLOSED) && !historyRequest) {
+    guard(openSession)(view.session);
+  }
+}
 // Back to the page: the session open is seen now (the tab's mark goes), and what changed meanwhile is drawn.
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) return;
   pacedAt = 0;                                      // new text did not spend the hidden interval waiting
   catchUpReplies();
+  resumeStream();
   if (view.overview) drawSessions();
 });
+window.addEventListener("pageshow", (event) => { if (event.persisted) resumeStream(); });
 
 // A session's address pasted into a tab that has the page open, or Back and Forward, change the hash: that session
 // opens. (The page's own pushState fires no hashchange.)
@@ -8920,6 +9002,10 @@ window.addEventListener("hashchange", () => {
 });
 
 (async function start() {
+  if (!desktop && typeof window.freehandHasToken === "function" && !window.freehandHasToken()) {
+    showSignIn("Paste the token or full address printed by `freehand web`.");
+    return;
+  }
   const initialLoad = sessionLoad;
   const wanted = location.hash.slice(1) || recall("freehand.lastSession", "");             // read now: a first message sent meanwhile sets the hash too
   try {
