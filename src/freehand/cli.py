@@ -1050,8 +1050,9 @@ def cmd_acp(args: argparse.Namespace) -> int:
 def cmd_web(args: argparse.Namespace) -> int:
     """The interface in a browser window (or, with --json, for the desktop app that starts this)."""
     from freehand import daemon, html_preview, server
-    if (args.daemon or args.background) and (args.host != "127.0.0.1" or args.allow_host):
-        print("--host and --allow-host cannot be used with --background or --daemon.", file=sys.stderr)
+    if (args.daemon or args.background) and (args.host != "127.0.0.1" or args.allow_host or args.persist_token):
+        print("--host, --allow-host, and --persist-token cannot be used with --background or --daemon.",
+              file=sys.stderr)
         return 1
     if args.daemon:
         return daemon.serve(Path.cwd())
@@ -1063,7 +1064,8 @@ def cmd_web(args: argparse.Namespace) -> int:
             return 1
         return 0
     try:
-        httpd, hub = server.make_server(Path.cwd(), args.port, host=args.host, allow_hosts=args.allow_host)
+        token = server.load_or_create_token() if args.persist_token else None
+        httpd, hub = server.make_server(Path.cwd(), args.port, host=args.host, allow_hosts=args.allow_host, token=token)
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 1
@@ -1080,6 +1082,8 @@ def cmd_web(args: argparse.Namespace) -> int:
             bound = f"{html_preview.format_host(hub.bind_host)}:{httpd.server_address[1]}"
             scope = (f"Warning: listening on {bound} over unencrypted HTTP. Anyone on the network with this address "
                      "can run commands as you. Ctrl-C stops it.")
+        if args.persist_token:
+            scope += f"\nToken saved in {server.web_token_path()} (delete that file to rotate it)."
         print(f"Freehand {__version__} is at {url}\n{scope}", flush=True)
         if not args.no_open:
             import webbrowser
@@ -1170,7 +1174,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     row(prob is None, "credentials",
         "configured" if prob is None else "not configured — run `freehand login` or set an API key")
     home = auth.home()
-    for fname in ("auth.json", "web.json"):
+    for fname in ("auth.json", "web.json", "web-token"):
         fp = home / fname
         if fp.exists() and sys.platform != "win32":   # Unix mode bits do not describe Windows access lists.
             mode = stat.S_IMODE(fp.stat().st_mode)
@@ -1513,6 +1517,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--allow-host", action="append", default=[], metavar="HOST",
                    help="extra hostname or IP accepted in Host/Origin headers (repeatable, e.g. my-mac.local)")
     p.add_argument("--port", type=int, default=0, help="port to listen on (default: any free one)")
+    p.add_argument("--persist-token", action="store_true",
+                   help="reuse ~/.freehand/web-token across restarts (delete it to rotate)")
     p.add_argument("--no-open", action="store_true", help="print the address instead of opening a browser")
     p.add_argument("--background", action="store_true",
                    help="for the desktop app: use the server running in the background, or start one that outlives "

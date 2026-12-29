@@ -555,6 +555,12 @@ def test_web_command_warns_for_lan_bind_and_rejects_daemon_host_flags(tmp_path):
     )
     assert refused.returncode != 0 and "--host" in refused.stderr
 
+    refused_token = subprocess.run(
+        [sys.executable, "-m", "freehand", "web", "--background", "--persist-token"],
+        cwd=tmp_path, capture_output=True, text=True, timeout=20,
+    )
+    assert refused_token.returncode != 0 and "--persist-token" in refused_token.stderr
+
     invalid = subprocess.run(
         [sys.executable, "-m", "freehand", "web", "--host", "dev.local:8080", "--no-open"],
         cwd=tmp_path, capture_output=True, text=True, timeout=20,
@@ -573,6 +579,50 @@ def test_web_command_warns_for_lan_bind_and_rejects_daemon_host_flags(tmp_path):
     finally:
         proc.terminate()
         proc.wait(20)
+
+
+def test_persistent_web_token_reuses_token_and_checks_permissions(tmp_path):
+    import os
+    import stat
+
+    token_file = tmp_path / "home" / "web-token"
+    first = server.load_or_create_token(token_file)
+    assert first and server.load_or_create_token(token_file) == first
+    if os.name != "nt":
+        assert stat.S_IMODE(token_file.stat().st_mode) == 0o600
+        os.chmod(token_file, 0o644)
+        with pytest.raises(ValueError, match="chmod 600"):
+            server.load_or_create_token(token_file)
+        os.chmod(token_file, 0o600)
+    token_file.write_text("bad token\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="valid token"):
+        server.load_or_create_token(token_file)
+    token_file.unlink()
+
+    with pytest.raises(ValueError, match="Invalid web server token"):
+        server.make_server(tmp_path, token="has space")
+
+    env = {**os.environ, "FREEHAND_HOME": str(tmp_path / "home")}
+    tokens = []
+    for _ in range(2):
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "freehand", "web", "--persist-token", "--json"],
+            cwd=tmp_path, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+        )
+        try:
+            started = json.loads(proc.stdout.readline())
+            token = urllib.parse.parse_qs(urllib.parse.urlsplit(started["url"]).query)["token"][0]
+            tokens.append(token)
+            req = urllib.request.Request(
+                started["url"].split("/?")[0] + "/api/state",
+                headers={"Authorization": f"Bearer {tokens[0]}"},
+            )
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                assert resp.status == 200
+        finally:
+            proc.terminate()
+            proc.wait(20)
+    assert tokens[0] == tokens[1] == token_file.read_text(encoding="utf-8").strip()
 
 
 def test_the_web_command_prints_its_address_as_json_and_stops_on_an_interrupt(tmp_path):

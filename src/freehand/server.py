@@ -26,6 +26,7 @@ import re
 import secrets
 import select
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -311,14 +312,50 @@ def _interactive(s: dict[str, Any]) -> bool:
     return bool(s.get("interactive"))
 
 
+def web_token_path() -> Path:
+    return auth.home() / "web-token"
+
+
+def load_or_create_token(path: Path | None = None) -> str:
+    target = path or web_token_path()
+    try:
+        if not osutil.WINDOWS:
+            mode = stat.S_IMODE(target.stat().st_mode)
+            if mode & 0o077:
+                raise ValueError(f"{target} permissions {oct(mode)} are too open; run `chmod 600 {target}`.")
+        token = osutil.read_text(target).strip()
+    except FileNotFoundError:
+        token = secrets.token_urlsafe(24)
+        target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(token + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        osutil.replace(tmp, target)
+        if not osutil.WINDOWS:
+            os.chmod(target, 0o600)
+        return token
+    if not token or any(ch.isspace() for ch in token):
+        raise ValueError(f"{target} does not contain a valid token; delete it to generate a new one.")
+    return token
+
+
 class Hub:
     """What one server process holds: the token, the folder it was started in, and the sessions it has open."""
 
-    def __init__(self, cwd: Path, *, bind_host: str = "127.0.0.1", allow_hosts: Iterable[str] = ()) -> None:
+    def __init__(self, cwd: Path, *, bind_host: str = "127.0.0.1", allow_hosts: Iterable[str] = (),
+                 token: str | None = None) -> None:
         self.cwd = cwd.resolve()
         self.bind_host = normalize_host(bind_host)
         self.allow_hosts = frozenset(normalize_host(raw) for raw in allow_hosts)
-        self.token = secrets.token_urlsafe(24)
+        if token is not None:
+            if not token or any(ch.isspace() for ch in token):
+                raise ValueError("Invalid web server token.")
+            self.token = token
+        else:
+            self.token = secrets.token_urlsafe(24)
         self.tickets: dict[str, tuple[str, float]] = {}
         self.controllers: dict[str, Controller] = {}
         self.sidebar_index = session.SidebarIndex()
@@ -1634,9 +1671,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def make_server(cwd: Path, port: int = 0, host: str = "127.0.0.1",
-                allow_hosts: Iterable[str] = ()) -> tuple[ThreadingHTTPServer, Hub]:
+                allow_hosts: Iterable[str] = (), token: str | None = None) -> tuple[ThreadingHTTPServer, Hub]:
     bind_host = normalize_host(host)
-    hub = Hub(cwd, bind_host=bind_host, allow_hosts=allow_hosts)
+    hub = Hub(cwd, bind_host=bind_host, allow_hosts=allow_hosts, token=token)
     session.sync_catalog_later()
     handler = type("FreehandHandler", (Handler,), {"hub": hub})
     httpd = make_http_server(bind_host, port, handler)
