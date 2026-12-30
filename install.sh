@@ -1,13 +1,13 @@
 #!/bin/sh
 # Install Freehand with uv, which also provides the Python it runs on; nothing else needs to be installed first.
 #
-#   curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh
+#   curl -LsSf https://raw.githubusercontent.com/prolix-oc/FreeHand/main/install.sh | sh
 #
 # A new default install gets a private uv tool directory per build. Custom sources and pre-existing uv tools
 # stay under uv's control; never silently enroll them in automatic updates.
 set -eu
 
-spec="${FREEHAND_INSTALL_SPEC:-git+https://github.com/microsoft/FreeHand}"
+spec="${FREEHAND_INSTALL_SPEC:-git+https://github.com/prolix-oc/FreeHand}"
 caller_path="$PATH"     # the PATH of the shell that ran this, which is where `freehand` is typed next
 
 if ! command -v uv >/dev/null 2>&1; then

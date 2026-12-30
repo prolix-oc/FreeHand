@@ -6,36 +6,35 @@
 </p>
 
 <p align="center">
-  <a href="https://microsoft.github.io/FreeHand/"><img alt="Project Page" src="https://img.shields.io/badge/project_page-FreeHand-FF8A2A?style=for-the-badge&labelColor=0B0B0C"></a>
+  <a href="https://github.com/prolix-oc/FreeHand"><img alt="Fork: prolix-oc/FreeHand" src="https://img.shields.io/badge/fork-prolix--oc%2FFreeHand-0E9FD8?style=for-the-badge&logo=github&logoColor=white&labelColor=0B0B0C"></a>
+  <a href="https://github.com/microsoft/FreeHand"><img alt="Upstream: microsoft/FreeHand" src="https://img.shields.io/badge/upstream-microsoft%2FFreeHand-FF8A2A?style=for-the-badge&logo=github&logoColor=white&labelColor=0B0B0C"></a>
   <a href="https://arxiv.org/abs/2612.02442"><img alt="arXiv" src="https://img.shields.io/badge/arXiv-2612.02442-FF4A4A?style=for-the-badge&logo=arxiv&logoColor=white&labelColor=0B0B0C"></a>
-  <a href="https://pypi.org/project/freehand-ai/"><img alt="PyPI" src="https://img.shields.io/pypi/v/freehand-ai?style=for-the-badge&logo=pypi&logoColor=white&labelColor=0B0B0C&color=0E9FD8"></a>
   <a href="pyproject.toml"><img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10+-D43DD0?style=for-the-badge&logo=python&logoColor=white&labelColor=0B0B0C"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-3A78FF?style=for-the-badge&labelColor=0B0B0C"></a>
 </p>
 
 <p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ja.md">日本語</a> · <a href="README.ko.md">한국어</a> · <a href="README.fr.md">Français</a> · <a href="README.es.md">Español</a></p>
 
-# Freehand
+# Freehand (prolix-oc fork)
+
+> This is an independent fork of [microsoft/FreeHand](https://github.com/microsoft/FreeHand). It tracks upstream
+> releases and keeps the headless runtime unchanged, while extending the web interface, mobile experience, provider
+> support and interactive subagent tooling. It is not affiliated with or endorsed by Microsoft.
 
 <!-- agentopt-series-line:start -->
-> 🧭 **Freehand is part of the AgentOpt series**, which covers each part of an agent system: [SkillLens](https://microsoft.github.io/SkillLens/) · [SkillOpt](https://microsoft.github.io/SkillOpt/) · [Resource2Skill](https://microsoft.github.io/Resource2Skill/) · [EnvOpt](https://microsoft.github.io/EnvOpt/) · [EvalOpt](https://microsoft.github.io/EvalOpt/) · **Freehand**. See the [AgentOpt series page](https://microsoft.github.io/SkillOpt/agentopt/).
+> 🧭 **Upstream Freehand is part of the AgentOpt series**, which covers each part of an agent system: [SkillLens](https://microsoft.github.io/SkillLens/) · [SkillOpt](https://microsoft.github.io/SkillOpt/) · [Resource2Skill](https://microsoft.github.io/Resource2Skill/) · [EnvOpt](https://microsoft.github.io/EnvOpt/) · [EvalOpt](https://microsoft.github.io/EvalOpt/) · **Freehand**. See the [AgentOpt series page](https://microsoft.github.io/SkillOpt/agentopt/).
 <!-- agentopt-series-line:end -->
-
-<p align="center">
-  <a href="https://trendshift.io/repositories/392718?utm_source=trendshift-badge&utm_medium=badge&utm_campaign=badge-trendshift-392718" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/392718/daily?language=Python" alt="microsoft%2FFreeHand | Trendshift" width="250" height="55"/></a>
-  <a href="https://trendshift.io/repositories/392718?utm_source=trendshift-badge&utm_medium=badge&utm_campaign=badge-trendshift-392718" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/392718/weekly?language=Python" alt="microsoft%2FFreeHand | Trendshift" width="250" height="55"/></a>
-</p>
 
 **An agent harness that leaves the decisions to the model.**
 
 Freehand gives a frontier model a runtime description of about 200 words, one `bash` tool, and control over its own
 context. Against Codex, Claude Code, Gemini CLI, OpenCode, Pi and DeepSeek Harness, on five benchmarks with three model
-families, it scored highest and cost least in every setting we ran, and it was fastest on average.
+families, upstream Freehand scored highest and cost least in every setting evaluated, and it was fastest on average.
 
 **Use it with a frontier model.** Freehand leaves the decisions to the model, so it pays off when the model can make
 them well: with weaker models, traditional harnesses still do better ([Results](#results)).
 
-[Quick start](#quick-start) · [Paper](https://arxiv.org/abs/2612.02442) · [Usage](docs/usage.md) · [Gateways](docs/gateway.md) ·
+[Install](#install) · [What this fork adds](#what-this-fork-adds) · [Quick start](#quick-start) · [Paper](https://arxiv.org/abs/2612.02442) · [Usage](docs/usage.md) · [Gateways](docs/gateway.md) ·
 [Benchmarks](docs/benchmarks.md) · [Security](docs/security.md) · [Changelog](CHANGELOG.md)
 
 > Alpha. **Freehand has no sandbox:** the model's commands run with your permissions and nothing asks first. Use a
@@ -46,45 +45,71 @@ them well: with weaker models, traditional harnesses still do better ([Results](
   <img src="docs/assets/readme-header-benchmarks.png" alt="Freehand versus first-party harnesses, OpenCode, Pi and DeepSeek Harness, averaged over five benchmarks with GPT-6-astra and Claude Opus 5.5: best mean score (63.2%), lowest mean cost per task ($3.41) and fastest mean normalized time per task (31.7 minutes).">
 </p>
 
-## News
+## What this fork adds
 
-- **[2026.12]** 🪟 **Native Windows support is now in preview.** Run the CLI, web interface and x64 desktop app
-  without WSL. [Get started](docs/windows.md).
-- **[2026.12]** ⭐ Thank you to everyone who starred Freehand! See them all on the [stargazers page](https://microsoft.github.io/FreeHand/stargazers/).
-- **[2026.12]** 📄 Released the [Freehand paper](https://arxiv.org/abs/2612.02442) and open-sourced `freehand-ai` on [PyPI](https://pypi.org/project/freehand-ai/).
+The headless runtime (`src/freehand/runtime/`) stays stdlib-only and bash-only so benchmark evaluations remain
+directly comparable with upstream. Outside the headless loop, this fork adds:
+
+- **Recursive subagents in the web interface.** Interactive web sessions can spawn, inspect, wait on and stop child
+  sessions (`spawn_subagent`, `list_subagents`, `wait_subagent`, `stop_subagent`), with per-subagent model and
+  reasoning-effort overrides, optional task-tailored subagent prompts (`set_system_prompt`, toggled via
+  `subagent_self_prompt`), live tree drawer, inline spawn cards, clickable ancestor breadcrumbs and expandable sidebar
+  trees.
+- **Live system prompt presets.** Switch between built-in coding, creative writing and general research presets, or
+  write a custom system prompt, from the web interface and Settings.
+- **In-page context and cost meter.** Context usage, cached-token share and cost live in the main web interface, with
+  a touch popover and recursive subagent usage rollup.
+- **Reasoning traces and viewed images.** Collapsible thinking blocks show model reasoning in the web interface, and
+  images loaded into context appear inline in both the web and terminal chat logs.
+- **Native Google Gemini (`/v1beta`) provider.** Connect directly with `freehand login gemini-native` and
+  `--provider gemini`, or point `--provider gemini --api-base <url>` at any `/v1beta`-compatible endpoint.
+- **LAN, PWA and mobile web access.** Bind `freehand web` and HTML previews to a LAN host or reverse proxy (`--host`,
+  `--persist-token`), sign in with a persistent token, install as a PWA with SSE recovery, edit the latest stopped
+  message, and navigate on phones with keyboard-aware layout, touch turn-timeline previews, collapsible breadcrumbs and
+  Back-button overlay dismissal.
 
 ## Install
 
 Supported platforms: **macOS, Linux and Windows (Preview)** (also Linux under WSL2). Desktop builds target
 macOS (Apple Silicon and Intel), Linux (x64) and Windows (x64); see [desktop/README.md](desktop/README.md) for details.
 
-On macOS or Linux:
+On macOS or Linux, install this fork directly:
 
 ```bash
-curl -LsSf https://raw.githubusercontent.com/microsoft/FreeHand/main/install.sh | sh
+curl -LsSf https://raw.githubusercontent.com/prolix-oc/FreeHand/main/install.sh | sh
 ```
 
-On macOS or Linux, you can also install from [PyPI](https://pypi.org/project/freehand-ai/) (Python 3.10+):
+Or install from this repository with [uv](https://docs.astral.sh/uv/) or `pip` (Python 3.10+):
 
 ```bash
-pip install freehand-ai
-# or: uv tool install freehand-ai
+uv tool install --python 3.12 git+https://github.com/prolix-oc/FreeHand
+# or: pip install git+https://github.com/prolix-oc/FreeHand
 ```
+
+> Note: the `freehand-ai` package on PyPI (for example, `pip install freehand-ai` or
+> `uv tool install --python 3.12 freehand-ai`) installs upstream `microsoft/FreeHand`, not this fork.
 
 **Native Windows (Preview):** Requires Freehand 0.2.0 or later.
 
-- **Desktop:** [Install the Windows x64 app](#windows-x64). No separate CLI installation is needed.
 - **CLI and web:** Install [Git for Windows](https://git-scm.com/download/win) and [uv](https://docs.astral.sh/uv/).
-  In PowerShell, run `uv tool install --python 3.12 freehand-ai`, then `freehand doctor` to check Git Bash.
-  To install from a checkout instead, run `.\install.ps1` in its root.
+  In PowerShell, run:
+  ```powershell
+  irm https://raw.githubusercontent.com/prolix-oc/FreeHand/main/install.ps1 | iex
+  ```
+  or `uv tool install --python 3.12 git+https://github.com/prolix-oc/FreeHand`, then `freehand doctor` to check Git Bash.
+  To install from a local checkout instead, run `.\install.ps1` in its root.
+- **Desktop:** Build the desktop app from a checkout of this fork ([below](#desktop-app-beta)); prebuilt Windows x64
+  installers on upstream GitHub Releases do not include fork changes.
 
-See the [Windows guide](docs/windows.md) for updates and limitations.
+See the [Windows guide](docs/windows.md) for details and limitations.
 
-On macOS and Linux, the script installs [uv](https://docs.astral.sh/uv/) if it is missing, then Freehand with its own
-Python 3.12. **Interactive CLI sessions update automatically** for new default script installations, direct pip
-installs in a virtual environment or user site, and plain `uv tool install freehand-ai` or `pipx install freehand-ai`
-installs. Set `"auto_update": false` in `~/.freehand/config.json` for notices only.
-See [updates and rollback](docs/usage.md#updates). To work on Freehand itself, see [Development](#development).
+On macOS and Linux, `install.sh` installs [uv](https://docs.astral.sh/uv/) if it is missing, then Freehand from
+`prolix-oc/FreeHand` with its own Python 3.12. Run `freehand update` to pull the latest commit from this fork (and
+`freehand update --rollback` on managed `install.sh` installations to step back). For plain `uv` or `pip` installs from
+Git, re-run `uv tool install --upgrade --python 3.12 git+https://github.com/prolix-oc/FreeHand` or
+`pip install --upgrade --force-reinstall git+https://github.com/prolix-oc/FreeHand`. Set `"auto_update": false` in
+`~/.freehand/config.json` for notices only. See [updates and rollback](docs/usage.md#updates). To work on Freehand
+itself, see [Development](#development).
 
 ## Quick start
 
@@ -97,6 +122,7 @@ freehand                  # interactive session in this directory
 freehand -c               # continue the last session here
 freehand -p "fix the failing test"   # headless: activity on stderr, the final summary on stdout
 freehand web              # the same sessions in a browser window
+freehand web --host 0.0.0.0 --persist-token   # serve over LAN/PWA with a stable browser sign-in token
 ```
 
 Every command, key, slash command and setting is in [docs/usage.md](docs/usage.md) and
@@ -116,31 +142,19 @@ sessions and settings with the terminal, so a session started in one continues i
 Sign in from the app, or with `freehand login`. More in [desktop/README.md](desktop/README.md),
 [docs/web-ui.md](docs/web-ui.md) and [docs/workbench.md](docs/workbench.md).
 
-#### Windows x64
+#### Build from source (macOS, Linux and Windows)
 
-Install [Git for Windows](https://git-scm.com/download/win), then download and run `Freehand-Setup-*.exe` from
-[GitHub Releases](https://github.com/microsoft/FreeHand/releases). Open **Freehand** from the Start menu. The app includes the
-CLI. The preview installer is unsigned: if SmartScreen stops it, check the file against `SHA256SUMS-desktop.txt`, then
-choose **More info** and **Run anyway**. You can also [build it from source](docs/windows.md#build-the-desktop-app).
-
-#### macOS and Linux
-
-Unsigned preview installers (macOS Apple Silicon `.dmg`/`.zip` and Linux `.AppImage`, `.deb` and `.rpm`) are
-available on [GitHub Releases](https://github.com/microsoft/FreeHand/releases). Because signed and notarized macOS
-builds are not published yet, drag **Freehand.app** into **Applications** and clear the quarantine attribute once
-before opening:
+Prebuilt installers on upstream [GitHub Releases](https://github.com/microsoft/FreeHand/releases) package upstream
+`microsoft/FreeHand`. To run the desktop app with this fork's changes, build it from source (Node 22.12 or later, and
+`freehand` from [Install](#install)):
 
 ```bash
-xattr -cr /Applications/Freehand.app
-```
-
-Or build it from source (Node 22.12 or later, and `freehand` from [Install](#install)):
-
-```bash
-git clone https://github.com/microsoft/FreeHand.git && cd FreeHand/desktop
+git clone https://github.com/prolix-oc/FreeHand.git && cd FreeHand/desktop
 npm install
 npm run app        # builds desktop/dist/mac-arm64/Freehand.app; `npm start` runs it without building
 ```
+
+On Windows, see [build the desktop app](docs/windows.md#build-the-desktop-app) for Git Bash and packaging details.
 
 ## The idea
 
@@ -170,19 +184,20 @@ While it is off, a last-resort fallback summarizes only when the context would n
 a small model does not end its turn there.
 Its implementation is adapted from [pi](https://github.com/badlogic/pi-mono).
 
-Before the task begins the model sees about 0.35K tokens and one tool. After every turn it also sees its own meter:
-context size, tokens (with the cached share), cost and elapsed time.
+Before a headless task begins the model sees about 0.35K tokens and one tool. After every turn it also sees its own
+meter: context size, tokens (with the cached share), cost and elapsed time.
 
-The model-facing side stays this small on purpose. The human-facing side is complete: the desktop app (beta), a
-browser interface (`freehand web`) and a terminal interface, with streaming Markdown, interrupt, sessions and resume,
+The headless runtime stays this small on purpose. The human-facing side is complete: the desktop app (beta), a
+browser interface (`freehand web`, with LAN/PWA mobile support, recursive subagents, prompt presets, reasoning traces
+and live context/cost rollups) and a terminal interface, with streaming Markdown, interrupt, sessions and resume,
 per-turn undo, model switching, cost and context display, and HTML export.
 [`freehand acp`](docs/acp.md) also exposes the same agent over ACP v1 for editors and other local clients.
 
 ## Results
 
-Across 11 settings (five benchmarks with GPT-6-astra, Claude Opus 5.5 and Gemini 4 Carbon), Freehand had the highest
-score and the lowest cost in every one, and the shortest mean time per task. Against the first-party harnesses it
-scored 5.1 points higher at 45% lower cost, and it also beat OpenCode, Pi, DeepSeek Harness and the bash-only
+Across 11 settings (five benchmarks with GPT-6-astra, Claude Opus 5.5 and Gemini 4 Carbon), upstream Freehand had the
+highest score and the lowest cost in every one, and the shortest mean time per task. Against the first-party harnesses
+it scored 5.1 points higher at 45% lower cost, and it also beat OpenCode, Pi, DeepSeek Harness and the bash-only
 mini-swe-agent. In a controlled side-by-side rerun on the same machines and API endpoints, each of the other harnesses
 took 17–62% longer.
 
@@ -211,7 +226,7 @@ The other baselines, ablations and analysis are in the paper.
 
 **Use Freehand's headless runtime for benchmark evaluations.** It runs the same agent loop and base system prompt as
 the interactive product, without requiring the model to produce human-facing command descriptions. Interactive
-progress updates and follow-up suggestions are off by default.
+progress updates, subagent tools and follow-up suggestions are off in headless mode.
 
 - **Harbor-based benchmarks:** Use the built-in [Harbor adapter](docs/benchmarks.md#using-harbor).
 - **Other evaluation frameworks:** Run the [Freehand runtime](src/freehand/runtime/) directly inside your task
@@ -230,7 +245,7 @@ See [Benchmark runs](docs/benchmarks.md) for setup and configuration.
 | Amazon Bedrock | `freehand login bedrock` (Claude) or `freehand login bedrock-openai`, with a Bedrock API key and a region |
 | Azure OpenAI, Claude in Microsoft Foundry | `freehand login azure` or `freehand login azure-claude`, with an API key, the resource and the deployment |
 | Google Gemini (`/v1beta`) | `freehand login gemini-native`, then `freehand --provider gemini` (OpenAI-compatible endpoint: `freehand login gemini`) |
-| Google Vertex AI | `pip install 'freehand-ai[vertex]'` and `gcloud auth application-default login`, then `freehand login vertex` (Gemini) or `freehand login vertex-claude`, with the project |
+| Google Vertex AI | `pip install 'freehand-ai[vertex] @ git+https://github.com/prolix-oc/FreeHand'` and `gcloud auth application-default login`, then `freehand login vertex` (Gemini) or `freehand login vertex-claude`, with the project |
 | Any Gemini `/v1beta`-compatible API | `freehand --provider gemini --api-base <url> --model <id> --api-key-env <VAR>` |
 | Any OpenAI-compatible Chat Completions API | `freehand --provider openai-chat --api-base <url> --model <id> --api-key-env <VAR>` |
 | A gateway such as LiteLLM, for GPT, Claude and Gemini behind one key | [docs/gateway.md](docs/gateway.md) |
@@ -255,7 +270,7 @@ report a vulnerability, see [SECURITY.md](SECURITY.md).
 ## Development
 
 ```bash
-git clone https://github.com/microsoft/FreeHand.git && cd FreeHand
+git clone https://github.com/prolix-oc/FreeHand.git && cd FreeHand
 uv sync --extra dev
 uv run pyflakes src tests
 uv run pytest -q
@@ -266,7 +281,7 @@ The code layout and the rules for a change are in [CONTRIBUTING.md](CONTRIBUTING
 <!-- agentopt-series:start -->
 ## 🧭 AgentOpt Series
 
-Freehand is part of the **AgentOpt** series from Microsoft Research. Each project tackles one part of an agent system: its skills, its training environments, the evaluator that judges it, or the harness it runs in. Projects are listed by release date.
+Upstream Freehand is part of the **AgentOpt** series from Microsoft Research. Each project tackles one part of an agent system: its skills, its training environments, the evaluator that judges it, or the harness it runs in. Projects are listed by release date.
 
 | Project | What it does | Paper | Code | Project page |
 |---|---|---|---|---|
@@ -275,7 +290,7 @@ Freehand is part of the **AgentOpt** series from Microsoft Research. Each projec
 | Resource2Skill | Distills human tutorials and resources into executable agent skills | [arXiv](https://arxiv.org/abs/2606.29538) | [Code](https://github.com/microsoft/Resource2Skill) | [Project page](https://microsoft.github.io/Resource2Skill/) |
 | EnvOpt | Builds the training environments an agent needs | [arXiv](https://arxiv.org/abs/2611.41901) | [Code](https://github.com/microsoft/EnvOpt) | [Project page](https://microsoft.github.io/EnvOpt/) |
 | EvalOpt | Evolves evaluators for open-ended tasks from human feedback | [arXiv](https://arxiv.org/abs/2612.02431) | [Code](https://github.com/microsoft/EvalOpt) | [Project page](https://microsoft.github.io/EvalOpt/) |
-| **Freehand** (this repo) | An agent harness that leaves the decisions to the model | [arXiv](https://arxiv.org/abs/2612.02442) | [Code](https://github.com/microsoft/FreeHand) | [Project page](https://microsoft.github.io/FreeHand/) |
+| **Freehand** (upstream) | An agent harness that leaves the decisions to the model | [arXiv](https://arxiv.org/abs/2612.02442) | [Code](https://github.com/microsoft/FreeHand) | [Project page](https://microsoft.github.io/FreeHand/) |
 
 More AgentOpt projects are on the way. Overview: [AgentOpt series page](https://microsoft.github.io/SkillOpt/agentopt/).
 <!-- agentopt-series:end -->

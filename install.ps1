@@ -1,9 +1,16 @@
-# Windows Beta: build locally from this checkout in PowerShell with .\install.ps1.
+# Install Freehand (prolix-oc/FreeHand fork) on Windows (Preview).
+# Run directly in PowerShell:
+#   irm https://raw.githubusercontent.com/prolix-oc/FreeHand/main/install.ps1 | iex
+# Or build locally from a source checkout with .\install.ps1.
 $ErrorActionPreference = 'Stop'
-if (!$PSScriptRoot -or !(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'pyproject.toml'))) {
-    throw 'Run .\install.ps1 from a Windows Beta source checkout.'
+$defaultSpec = 'git+https://github.com/prolix-oc/FreeHand'
+if ($env:FREEHAND_INSTALL_SPEC) {
+    $spec = $env:FREEHAND_INSTALL_SPEC
+} elseif ($PSScriptRoot -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'pyproject.toml'))) {
+    $spec = $PSScriptRoot
+} else {
+    $spec = $defaultSpec
 }
-$spec = $PSScriptRoot
 $callerPath = $env:Path     # the PATH of the shell that ran this, which is where `freehand` is typed next
 
 if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
@@ -13,7 +20,7 @@ if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
 }
 
 if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
-    throw 'Install uv (https://docs.astral.sh/uv/), reopen PowerShell and run .\install.ps1 again.'
+    throw 'Install uv (https://docs.astral.sh/uv/), reopen PowerShell and run the installer again.'
 }
 
 uv tool install --reinstall --python 3.12 $spec     # warns, with the fix, if the command directory is not on PATH

@@ -34,8 +34,8 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/microsoft/FreeHand"
-Issues = "https://github.com/microsoft/FreeHand/issues"
+Homepage = "https://github.com/prolix-oc/FreeHand"
+Issues = "https://github.com/prolix-oc/FreeHand/issues"
 
 [project.scripts]
 freehand = "freehand.__main__:main"
