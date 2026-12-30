@@ -969,10 +969,16 @@
         const actions = el("div", "act-actions");
         main.append(title, sub, now);
         card.append(dot, main, side, actions);
-        const go = () => openSession(s.id);
+        const go = () => {
+          if (s.id === view.session) {
+            if (innerWidth <= 760) closeDrawer();
+            return;
+          }
+          openSession(s.id);
+        };
         card.addEventListener("click", (event) => { if (!event.target.closest("button")) go(); });
         card.addEventListener("keydown", (event) => {
-          if (event.key === "Enter" && event.target === card) { event.preventDefault(); go(); }
+          if ((event.key === "Enter" || event.key === " ") && event.target === card) { event.preventDefault(); go(); }
         });
         return card;
       };
@@ -1143,7 +1149,12 @@
           `${short(w.path)} · ${files}`, value(size(w.bytes)));
         row.querySelector(".what span")?.classList.add("mono");
         const live = w.owners.filter((o) => !o.trash);
-        if (live.length === 1) row.append(button(tr("Open"), () => openSession(live[0].id)));
+        if (live.length === 1) row.append(button(tr("Open"), () => {
+          const dlg = $("dialog");
+          if (dlg?.open) dlg.close();
+          if ($("app")?.classList.contains("nav")) { $("app").classList.remove("nav"); drawSideButtons({ navigating: true }); }
+          openSession(live[0].id);
+        }));
         if (!w.owners.length) row.append(button(tr("Clean up…"), async () => {
           const confirm = await askText(tr("Permanently remove workspace"),
             tr("Type $1 to delete these files. This cannot be undone. Export anything important first.", w.id));
@@ -1287,7 +1298,12 @@
         forget.title = tr("Delete permanently");
         body.append(card(s.title || s.id, s.cwd ? short(s.cwd) : tr("No project"),
           button(tr("Restore"), async () => {
-            const done = await post("restore", { id: s.id }); await loadOverview(); await openSession(done.id);
+            const done = await post("restore", { id: s.id });
+            const dlg = $("dialog");
+            if (dlg?.open) dlg.close();
+            if ($("app")?.classList.contains("nav")) { $("app").classList.remove("nav"); drawSideButtons({ navigating: true }); }
+            await loadOverview();
+            await openSession(done.id);
           }), forget));
       }
       if (!data.items.length) body.append(el("div", "card empty", tr("Trash is empty.")));

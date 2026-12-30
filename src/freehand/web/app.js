@@ -655,17 +655,22 @@ function popMenu(anchor, rows, cls = "", point = null) {
   (parent || document.body).append(pop);
   setTimeout(() => { if (pop.isConnected) pop.focus({ preventScroll: true }); });
   watchMenu(pop, point ? null : anchor);
+  const vv = window.visualViewport;
+  const vLeft = vv ? Math.max(0, Math.round(vv.offsetLeft)) : 0;
+  const vTop = vv ? Math.max(0, Math.round(vv.offsetTop)) : 0;
+  const vRight = vLeft + (vv ? Math.round(vv.width) : innerWidth);
+  const vBottom = vTop + (vv ? Math.round(vv.height) : innerHeight);
   if (point) {
-    pop.style.left = `${Math.max(8, Math.min(point.clientX, innerWidth - pop.offsetWidth - 8))}px`;
-    pop.style.top = `${Math.max(8, Math.min(point.clientY, innerHeight - pop.offsetHeight - 8))}px`;
+    pop.style.left = `${Math.max(vLeft + 8, Math.min(point.clientX, vRight - pop.offsetWidth - 8))}px`;
+    pop.style.top = `${Math.max(vTop + 8, Math.min(point.clientY, vBottom - pop.offsetHeight - 8))}px`;
     pop.style.transformOrigin = "top left";
     return pop;
   }
   const box = anchor.getBoundingClientRect();
-  const left = Math.min(Math.max(box.right - pop.offsetWidth, 8), innerWidth - pop.offsetWidth - 8);
-  const below = box.bottom + 6 + pop.offsetHeight < innerHeight;
+  const left = Math.min(Math.max(box.right - pop.offsetWidth, vLeft + 8), vRight - pop.offsetWidth - 8);
+  const below = box.bottom + 6 + pop.offsetHeight < vBottom;
   pop.style.left = `${left}px`;
-  pop.style.top = `${below ? box.bottom + 6 : Math.max(box.top - pop.offsetHeight - 6, 8)}px`;
+  pop.style.top = `${below ? box.bottom + 6 : Math.max(box.top - pop.offsetHeight - 6, vTop + 8)}px`;
   growFrom(pop, box, left, below);
   return pop;
 }
@@ -3132,7 +3137,14 @@ function commandPalette() {
     };
     box.addEventListener("pointerup", release);
     box.addEventListener("pointercancel", release);
-    const run = (item) => { done(null); item.run(); };
+    const run = (item) => {
+      done(null);
+      if (item.run !== filterSessions && app.classList.contains("nav")) {
+        app.classList.remove("nav");
+        drawSideButtons({ navigating: Boolean(item.navigating) });
+      }
+      item.run();
+    };
     const mark = () => {
       results.querySelectorAll('[role="option"]').forEach((row, i) => {
         row.classList.toggle("on", i === at);
@@ -3154,7 +3166,14 @@ function commandPalette() {
       const groups = [
         ["Sessions", sessions.filter((s) => found || matches(s.title || "")).slice(0, 40).map((s) => ({
           label: s.title || "(no title)", detail: s.project || "No project", line: found ? s.line : "",
-          run: () => guard(openSession)(s.id),
+          navigating: s.id !== view.session,
+          run: () => {
+            if (s.id === view.session) {
+              if (innerWidth <= 760 && view.drawer) closeDrawer();
+              return;
+            }
+            guard(openSession)(s.id);
+          },
         }))],
         ["Projects", (found ? found.projects : projects.filter((p) => projectMatches(p, q))).filter((p) => !p.missing)
           .slice(0, 20).map((p) => ({ label: p.name, detail: short(p.path), run: () => guard(openFolder)(p.path) }))],
@@ -4268,9 +4287,10 @@ function sessionRow(s, meta = sessionTime(s), project = false, scope = "list") {
   } else if (project && meta !== "No project") info.classList.add("raw");
   row.append(name, info, more);
   const open = () => {
+    const live = s.id === view.session && view.stream && view.stream.readyState !== EventSource.CLOSED;
     $("app").classList.remove("nav");
-    drawSideButtons();
-    if (historyRequest?.id !== s.id) guard(openSession)(s.id);
+    drawSideButtons({ navigating: !live });
+    if (!live && historyRequest?.id !== s.id) guard(openSession)(s.id);
   };
   row.addEventListener("click", open);
   // a right-click (or the keyboard's menu key) opens the row's own menu, where a desktop app has it
@@ -4285,7 +4305,7 @@ function sessionRow(s, meta = sessionTime(s), project = false, scope = "list") {
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); }
     if (!view.sidebar && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
       event.preventDefault();
-      const rows = [...$("sessions").querySelectorAll(".row")];
+      const rows = [...$("sessions").querySelectorAll(".row, .sub-side-tree .sub-node")];
       const next = rows[rows.indexOf(row) + (event.key === "ArrowDown" ? 1 : -1)];
       if (next) next.focus(); else if (event.key === "ArrowUp" && !find.parentNode.hidden) find.focus();
     }
@@ -5151,8 +5171,12 @@ function clearSession(loading = false, going = null) {
     phase: "Thinking", asks: new Map() });
   bringDraft();
   setWorking(false);
-  closeDrawer();
-  if (location.hash) history.pushState(null, "", location.pathname);
+  closeDrawer({ navigating: Boolean(location.hash) });
+  if (location.hash) {
+    const url = location.pathname + location.search;
+    if (history.state?.freehandOverlay) history.replaceState(null, "", url);
+    else history.pushState(null, "", url);
+  }
   log.replaceChildren(welcome());
   toBottom();
   findAgain();
@@ -5211,7 +5235,7 @@ function drawOpening(data, opened = false) {
 
 // carry: the session is being made for what is in the input (picking a model, sending): the text and the images
 // stay where they are, instead of the input showing the new session's empty draft
-async function openSession(id, carry = false, onOpen) {
+async function openSession(id, carry = false, onOpen, fromHistory = false) {
   window.freehandSuggestions?.leave();
   const focusStart = typeof document === "undefined" ? null : document.activeElement;
   const controller = new AbortController();
@@ -5244,7 +5268,7 @@ async function openSession(id, carry = false, onOpen) {
   scheduleAssetTicket(id, data.asset_ticket_expires_in);
   const switching = view.session !== id;
   if (switching) {
-    closeDrawer();
+    closeDrawer({ navigating: !fromHistory });
     if (carry) {
       const from = draftKey();
       delete drafts[from];
@@ -5265,7 +5289,10 @@ async function openSession(id, carry = false, onOpen) {
   view.opening = null;
   markSeen(id);
   keep("freehand.lastSession", id);
-  if (location.hash !== `#${id}`) history.pushState(null, "", `#${id}`);    // Back goes to the one before
+  if (!fromHistory && location.hash !== `#${id}`) {
+    if (history.state?.freehandOverlay) history.replaceState(null, "", `#${id}`);
+    else history.pushState(null, "", `#${id}`);                                // Back goes to the one before
+  }
   drawOpening(data, switching && !carry);
   window.freehandSuggestions?.resume();
   // Focus the loaded conversation now, not after the stream handshake: the person may navigate while it connects.
@@ -7057,7 +7084,7 @@ function panelEmpty(glyph, title, detail, ...actions) {
   return box;
 }
 
-function closeDrawer() {
+function closeDrawer({ navigating = false } = {}) {
   const returnFocus = $("drawer").contains(document.activeElement);
   const reading = readingPosition();
   if (view.drawer === "files") savePreviewScroll();
@@ -7069,7 +7096,7 @@ function closeDrawer() {
   window.freehandPanels?.drawTabs(null);
   drawMeter();
   restoreReading(reading);
-  drawSideButtons();
+  drawSideButtons({ navigating });
   if (returnFocus) {
     const target = drawerFocusFrom?.isConnected && drawerFocusFrom.checkVisibility()
       && drawerFocusFrom !== document.body ? drawerFocusFrom : document.querySelector(".panel-toggle");
@@ -8608,6 +8635,19 @@ $("new").addEventListener("click", () => {
 const app = $("app");
 // over the page: on a phone, and beside the drawer on a window too narrow for three columns
 const sideOver = () => innerWidth <= 1000 || (app.classList.contains("drawer") && innerWidth <= 1320);
+const drawerOver = () => innerWidth <= 760 && app.classList.contains("drawer");
+let ignoringOverlayPop = false;
+function syncOverlayHistory(navigating = false) {
+  if (typeof history === "undefined" || typeof location === "undefined") return;
+  const openOverlay = innerWidth <= 760 && (app.classList.contains("nav") || app.classList.contains("drawer"));
+  if (openOverlay && !history.state?.freehandOverlay) {
+    history.pushState({ freehandOverlay: true }, "", location.href);
+  } else if (!openOverlay && !navigating && history.state?.freehandOverlay) {
+    ignoringOverlayPop = true;
+    history.back();
+    setTimeout(() => { ignoringOverlayPop = false; }, 120);
+  }
+}
 function toggleSide() {
   if (sideOver()) app.classList.toggle("nav");
   else {
@@ -8620,25 +8660,27 @@ function toggleSide() {
   drawSideButtons();
   if (sideOver() && app.classList.contains("nav")) $("quick").focus();
 }
-function drawSideButtons() {
+function drawSideButtons({ navigating = false } = {}) {
   const docked = !sideOver();
   const hidden = docked && app.classList.contains("noside");
   const overlay = !docked && app.classList.contains("nav");
+  const drawerOverlay = drawerOver();
   const sideHidden = docked ? hidden : !overlay;
   const focusWasInside = $("side").contains(document.activeElement);
   $("side").inert = sideHidden;
   $("side").setAttribute("aria-hidden", String(sideHidden));
-  document.querySelector("main").inert = overlay;
+  document.querySelector("main").inert = overlay || drawerOverlay;
   $("drawer").inert = overlay;
   if (sideHidden && focusWasInside && !dialog.open) $("menu").focus();
   $("hide-side").title = docked ? `Hide the sidebar (${MOD}B)` : "Close the sidebar";
   $("menu").title = hidden ? `Show the sidebar (${MOD}B)` : "Sessions";
   $("menu").setAttribute("aria-label", hidden ? "Show the sidebar" : "Sessions");
   $("menu").setAttribute("aria-expanded", String(docked ? !hidden : app.classList.contains("nav")));
+  syncOverlayHistory(navigating);
 }
 if (recall("noside", false)) app.classList.add("noside");
 drawSideButtons();
-addEventListener("resize", drawSideButtons);
+addEventListener("resize", () => drawSideButtons());
 $("menu").addEventListener("click", toggleSide);
 $("hide-side").addEventListener("click", () => {
   if (sideOver()) { app.classList.remove("nav"); drawSideButtons(); } else toggleSide();
@@ -8646,8 +8688,11 @@ $("hide-side").addEventListener("click", () => {
 $("scrim").addEventListener("click", () => {
   if (app.classList.contains("nav")) { app.classList.remove("nav"); drawSideButtons(); } else closeDrawer();
 });
-$("settings").addEventListener("click", () => openSettings());
-$("service").addEventListener("click", () => openSettings("usage"));
+const closeMobileSide = () => {
+  if (sideOver() && app.classList.contains("nav")) { app.classList.remove("nav"); drawSideButtons(); }
+};
+$("settings").addEventListener("click", () => { closeMobileSide(); openSettings(); });
+$("service").addEventListener("click", () => { closeMobileSide(); openSettings("usage"); });
 for (const kind of ["mouseenter", "focus"]) {
   $("service").addEventListener(kind, () => drawService(serviceLimits.name || "", true));
 }
@@ -8961,7 +9006,7 @@ document.addEventListener("keydown", (event) => {
   const pressable = active && (["BUTTON", "A", "SUMMARY"].includes(active.tagName)
                                || active.getAttribute("role") === "button");
   const typing = pressable ? event.key !== " " : !takesKeys(active);
-  if (!mod && !event.altKey && !dialog.open && !active?.closest(".pop") && typing
+  if (!mod && !event.altKey && !dialog.open && !active?.closest(".pop, #drawer, #side") && typing
       && (event.key.length === 1 || event.keyCode === 229)) {
     input.focus();                                    // the key itself then lands in the input
     return;
@@ -9216,9 +9261,20 @@ const missing = (error) => {
   clearSession();
   notice("That session is not here: deleted, or from another machine.");
 };
+window.addEventListener("popstate", () => {
+  if (ignoringOverlayPop) { ignoringOverlayPop = false; return; }
+  if (innerWidth > 760) return;
+  if (dialog.open) { dialog.close(); return; }
+  if (document.querySelector(".pop")) { leaveMenu(); return; }
+  if (app.classList.contains("nav")) { app.classList.remove("nav"); drawSideButtons(); return; }
+  if (view.drawer) closeDrawer();
+});
 window.addEventListener("hashchange", () => {
+  closeMenus();
+  if (dialog.open) dialog.close();
+  if (app.classList.contains("nav")) { app.classList.remove("nav"); drawSideButtons({ navigating: true }); }
   const id = location.hash.slice(1);
-  if (id && id !== view.session) openSession(id).catch(missing);
+  if (id && id !== view.session) openSession(id, false, undefined, true).catch(missing);
   else if (!id && view.session) clearSession();
 });
 

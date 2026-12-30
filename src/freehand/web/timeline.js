@@ -42,12 +42,15 @@ function conversationTimeline(log, beforeJump, loadThrough) {
   function placePreview() {
     if (!anchor || preview.hidden) return;
     const bounds = log.getBoundingClientRect(), mark = anchor.getBoundingClientRect();
-    preview.style.maxHeight = `${Math.max(0, bounds.height - 16)}px`;
+    const vv = window.visualViewport;
+    const vTop = vv ? Math.max(bounds.top, vv.offsetTop) : bounds.top;
+    const vBottom = vv ? Math.min(bounds.bottom, vv.offsetTop + vv.height) : bounds.bottom;
+    preview.style.maxHeight = `${Math.max(0, vBottom - vTop - 16)}px`;
     preview.style.width = `${Math.min(340, Math.max(0, bounds.width - 48))}px`;
     preview.style.left = `${bounds.left + 36}px`;
     const height = preview.getBoundingClientRect().height;
-    preview.style.top = `${Math.max(bounds.top + 8, Math.min(mark.top - height / 2,
-      bounds.bottom - height - 8))}px`;
+    preview.style.top = `${Math.max(vTop + 8, Math.min(mark.top - height / 2,
+      vBottom - height - 8))}px`;
   }
   let jumpFrame = 0;
   function cancelJump() {
@@ -118,6 +121,7 @@ function conversationTimeline(log, beforeJump, loadThrough) {
     preview.hidden = false;
     placePreview();
   }
+  let lastPointerType = "";
   function marker(start, end) {
     const button = make("button", "timeline-mark" + (start !== end ? " group" : ""));
     button.type = "button";
@@ -126,9 +130,18 @@ function conversationTimeline(log, beforeJump, loadThrough) {
     button.setAttribute("aria-label", description(start, end));
     button.setAttribute("aria-controls", preview.id);
     button.setAttribute("aria-expanded", "false");
-    button.addEventListener("mouseenter", () => show(button, start, end));
-    button.addEventListener("focus", () => show(button, start, end));
-    button.addEventListener("click", () => jump(start));
+    button.addEventListener("pointerdown", (event) => { lastPointerType = event.pointerType || ""; });
+    button.addEventListener("mouseenter", () => { if (lastPointerType !== "touch") show(button, start, end); });
+    button.addEventListener("focus", () => { if (lastPointerType !== "touch") show(button, start, end); });
+    button.addEventListener("click", () => {
+      // Touch users cannot hover folded turn groups; first tap opens the list so every turn in the group is reachable.
+      if (start !== end && lastPointerType === "touch") {
+        if (anchor === button && !preview.hidden) hide();
+        else show(button, start, end);
+        return;
+      }
+      jump(start);
+    });
     return button;
   }
   // When every turn cannot have a dot, the earliest fold into bars of equal size, counted from the first turn so

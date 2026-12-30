@@ -121,10 +121,23 @@
   const headTools = document.querySelector("#head .head-tools");
   if (headTools) headTools.before(headerBtn);
 
+  const isOverlayDrawer = () => typeof innerWidth === "number" && innerWidth <= 760;
+
   async function navigate(id, { preserveDrawer = false } = {}) {
-    if (!id || id === view.session) return;
+    const same = !id || id === view.session;
+    const appEl = $("app");
+    if (appEl?.classList.contains("nav")) {
+      appEl.classList.remove("nav");
+      if (typeof drawSideButtons === "function") drawSideButtons({ navigating: !same });
+    }
+    if (same) {
+      if (isOverlayDrawer() && view.drawer === "subagents" && typeof closeDrawer === "function") closeDrawer();
+      return;
+    }
+    // Never keep a full-screen mobile drawer covering the conversation the person just navigated to.
+    const keepDrawer = preserveDrawer && !isOverlayDrawer();
     await guard(openSession)(id);
-    if (preserveDrawer) openDrawerView();
+    if (keepDrawer) openDrawerView();
   }
 
   function drawHeader() {
@@ -140,10 +153,14 @@
       headerBtn.replaceChildren();
       if (rootRunning > 0) headerBtn.append(makeDot("working"));
       else headerBtn.append(icon("agents"));
-      const countText = rootRunning > 0
-        ? `${rootRunning}/${rootTotal}`
-        : (rootTotal === 1 ? "1 subagent" : `${rootTotal} subagents`);
-      headerBtn.append(el("span", "", countText));
+      if (rootRunning > 0) {
+        headerBtn.append(el("span", "sub-chip-count", `${rootRunning}/${rootTotal}`));
+      } else {
+        const word = rootTotal === 1 ? "subagent" : "subagents";
+        const text = el("span", "sub-chip-label");
+        text.append(el("span", "sub-chip-count", String(rootTotal)), el("span", "sub-chip-word", ` ${word}`));
+        headerBtn.append(text);
+      }
       headerBtn.classList.toggle("active", view.drawer === "subagents");
       headerBtn.setAttribute("aria-pressed", String(view.drawer === "subagents"));
       headerBtn.title = "Browse subagent tree and live previews";
@@ -155,13 +172,23 @@
       crumb.classList.add("subagent-crumbs");
       crumb.classList.remove("raw");
       crumb.replaceChildren();
-      for (const anc of ancestors) {
-        const link = el("button", "crumb-link raw", anc.title || anc.id);
+      const collapse = ancestors.length > 2;
+      ancestors.forEach((anc, i) => {
+        const mid = collapse && i > 0 && i < ancestors.length - 1;
+        if (collapse && i === 1) {
+          const dots = el("button", "crumb-ellipsis", "…");
+          dots.type = "button";
+          dots.title = "Show full subagent lineage";
+          dots.setAttribute("aria-label", dots.title);
+          dots.addEventListener("click", openDrawerView);
+          crumb.append(dots, el("span", "crumb-sep crumb-ellipsis", "›"));
+        }
+        const link = el("button", `crumb-link raw${mid ? " crumb-mid" : ""}`, anc.title || anc.id);
         link.type = "button";
         link.title = `Open ${anc.title || anc.id}`;
         link.addEventListener("click", () => navigate(anc.id));
-        crumb.append(link, el("span", "crumb-sep", "›"));
-      }
+        crumb.append(link, el("span", `crumb-sep${mid ? " crumb-mid" : ""}`, "›"));
+      });
       const badge = el("span", "subagent-depth", ancestors.length > 1
         ? `Subagent · L${ancestors.length}`
         : "Subagent");
@@ -335,6 +362,20 @@
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
         go();
+      } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        const scope = compact ? $("sessions") : $("drawer-body");
+        if (!scope) return;
+        const sel = compact ? ".row, .sub-side-tree .sub-node" : ".sub-node";
+        const nodes = [...scope.querySelectorAll(sel)];
+        const at = nodes.indexOf(row);
+        if (at < 0) return;
+        event.preventDefault();
+        const next = nodes[at + (event.key === "ArrowDown" ? 1 : -1)];
+        if (next) next.focus();
+        else if (compact && event.key === "ArrowUp") {
+          const findInput = $("find");
+          if (findInput && !findInput.parentNode?.hidden) findInput.focus();
+        }
       }
     });
 
