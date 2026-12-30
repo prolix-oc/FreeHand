@@ -48,7 +48,8 @@ from rich.text import Text
 from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inputs, meter, prompts,
                       questions, session, style, term_images, tui, updates, usercommands)
 from freehand.runtime import auth, osutil, providers
-from freehand.runtime.agent import PRICING, Agent, Cancelled, SessionBusy, base_model, image_part, plan_signs
+from freehand.runtime.agent import (PRICING, Agent, Cancelled, SessionBusy, base_model, catalog_pricing,
+                                    image_part, plan_signs)
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots, warm_async
 from freehand.terminal_theme import TerminalTheme
 
@@ -1914,7 +1915,6 @@ class Interactive:
         available = updates.notice()
         if available:
             self.renderer.notice(available)
-        updates.check_later()
         self.refresh_models_later()
         session.sync_catalog_later()
         if connections.saved_models(self.agent.cfg) is None:
@@ -1923,7 +1923,9 @@ class Interactive:
         self.pt_input, self.pt_output = self.prompt.app.input, self.prompt.app.output
         self.terminal_theme = TerminalTheme(self.pt_input, self.pt_output, self.terminal_appearance)
         threading.Thread(target=self.follow_output, name="freehand-follow", daemon=True).start()
+        stop_updates = threading.Event()
         try:
+            updates.check_later(stop=stop_updates)
             # Replies can arrive between prompts too; cooked mode would echo them into the conversation.
             with self.pt_input.raw_mode():
                 try:
@@ -1935,6 +1937,7 @@ class Interactive:
                 finally:
                     self.terminal_theme.close()
         finally:
+            stop_updates.set()
             self.status_cmd.close()
             if self.log is not None:
                 if self.log.overlay is not None and self.log.overlay.protocol == "kitty":
@@ -3677,14 +3680,9 @@ def standard_prices(models: list[str]) -> dict[str, list[str]]:
 
     result = {}
     for model in models:
-        base = base_model(model)
-        rate = PRICING.get(base)
+        rate = PRICING.get(base_model(model))
         if not rate and isinstance(catalog, dict):
-            for key in (model, base, base.lower()):
-                entry = catalog.get(key)
-                if isinstance(entry, dict) and isinstance(entry.get("pricing"), dict):
-                    rate = entry["pricing"]
-                    break
+            rate = catalog_pricing(model, catalog)
         if rate:
             result[model] = [amount(rate.get(key)) for key in fields]
     return result

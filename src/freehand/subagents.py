@@ -654,12 +654,13 @@ class SubagentHost:
             status = "interrupted"
         return busy, status, meta
 
-    def counts(self, sid: str) -> dict[str, int]:
+    def counts(self, sid: str, *, direct: list[str] | None = None) -> dict[str, int]:
         """Compact recursive counts for a session's descendants: direct, total, running, failed."""
-        d = _session_dir(sid)
-        if d is None:
-            return {"direct": 0, "total": 0, "running": 0, "failed": 0}
-        direct = session.subagent_ids(d)
+        if direct is None:
+            d = _session_dir(sid)
+            if d is None:
+                return {"direct": 0, "total": 0, "running": 0, "failed": 0}
+            direct = session.subagent_ids(d)
         if not direct:
             return {"direct": 0, "total": 0, "running": 0, "failed": 0}
         total = running = failed = 0
