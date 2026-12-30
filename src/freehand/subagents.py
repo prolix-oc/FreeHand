@@ -7,20 +7,22 @@ interface streams and navigates them identically.
 """
 from __future__ import annotations
 
+from copy import deepcopy
 import json
 import threading
 import time
 from pathlib import Path
 from typing import Any, Callable
 
-from freehand import prompts, session
-from freehand.runtime import osutil
+from freehand import connections, prompts, session
+from freehand.runtime import osutil, providers
 from freehand.runtime.agent import Cancelled
 
 DEFAULT_MAX_DEPTH = 5
 DEFAULT_WAIT_TIMEOUT_S = 300
 MAX_WAIT_TIMEOUT_S = 3600
 NOTIFY_THROTTLE_S = 0.35
+ERROR_STATUSES = frozenset(("error", "failed", "stopped_usage_limit", "stopped_refusal", "context_full"))
 
 SPECS: list[dict[str, Any]] = [
     {
@@ -184,12 +186,14 @@ INHERITED_CONFIG_KEYS = (
     "api_key_env",
     "reasoning_effort",
     "gateway",
+    "accounts",
     "connection_id",
     "context_window",
     "max_output_tokens",
     "image_max_bytes",
     "request_extra",
     "model_options",
+    "model_defaults",
     "service_tier",
     "project_instructions",
     "progress_updates",
@@ -264,27 +268,141 @@ def _last_assistant_reply(d: Path, limit: int = 8000) -> str:
     return ""
 
 
+def _clip_text(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[:limit] + "…"
+
+
+def _last_error_summary(d: Path, meta: dict[str, Any], status: str, limit: int = 1000) -> str:
+    """Read the failure summary for an errored or stopped subagent from its journal, workbench marker, or meta."""
+    if status not in ERROR_STATUSES:
+        return ""
+    journal_summary = ""
+    journal_ts = 0.0
+    path = d / "log" / "journal.jsonl"
+    start = 0
+    try:
+        with path.open("rb") as stream:
+            size = stream.seek(0, 2)
+            start = max(0, size - 256 * 1024)
+            stream.seek(start)
+            raw = stream.read(256 * 1024)
+    except OSError:
+        raw = b""
+    lines = raw.splitlines()
+    if start > 0 and lines:
+        lines = lines[1:]
+    for line in reversed(lines):
+        if not line.strip():
+            continue
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(ev, dict):
+            continue
+        kind = ev.get("kind")
+        if kind in ("turn_end", "finish"):
+            if str(ev.get("status") or "") in ERROR_STATUSES:
+                summary = str(ev.get("summary") or "").strip()
+                if summary:
+                    journal_summary = summary
+                    ts = ev.get("ts")
+                    journal_ts = float(ts) if isinstance(ts, (int, float)) else 0.0
+            break
+    workbench = _read_json(d / ".state" / "workbench.json")
+    wb_summary = ""
+    wb_time = 0.0
+    if str(workbench.get("outcome") or "") in ERROR_STATUSES:
+        wb_summary = str(workbench.get("summary") or "").strip()
+        ts = workbench.get("time")
+        wb_time = float(ts) if isinstance(ts, (int, float)) else 0.0
+    # Prefer the fuller journal entry when both describe the same failure; prefer workbench.json when an
+    # un-journaled controller exception happened after an earlier journaled error.
+    if journal_summary and wb_summary:
+        if wb_time > journal_ts + 0.05 and not journal_summary.startswith(wb_summary):
+            return _clip_text(wb_summary, limit)
+        return _clip_text(journal_summary, limit)
+    if journal_summary:
+        return _clip_text(journal_summary, limit)
+    if wb_summary:
+        return _clip_text(wb_summary, limit)
+    meta_summary = str(meta.get("finish_summary") or "").strip()
+    return _clip_text(meta_summary, limit) if meta_summary else ""
+
+
 def _parse_args(name: str, args: Any) -> dict[str, Any]:
     if not isinstance(args, dict):
         raise ValueError(f"{name}: arguments must be a JSON object")
     return args
 
 
-def _child_overrides(parent_cfg: dict[str, Any], *, model: str | None = None,
-                     reasoning_effort: str | None = None, max_turns: int | None = None) -> dict[str, Any]:
-    overrides = {k: parent_cfg[k] for k in INHERITED_CONFIG_KEYS if k in parent_cfg}
-    overrides["max_turns"] = max_turns
-    if model:
-        overrides["model"] = model
-        gw = parent_cfg.get("gateway")
+def _validate_model_id(model: str | None) -> str | None:
+    if model is None:
+        return None
+    if any(ord(c) < 32 or ord(c) == 127 for c in model):
+        raise ValueError("Each model ID must be a single line without control characters.")
+    if not model.strip():
+        return None
+    try:
+        return connections.clean_models([model])[0]
+    except Exception as exc:  # noqa: BLE001 -- normalize model validation errors to ValueError
+        raise ValueError(str(exc)) from None
+
+
+def _child_config(parent_cfg: dict[str, Any], cwd: Path, *, model: str | None = None,
+                  reasoning_effort: str | None = None, max_turns: int | None = None) -> dict[str, Any]:
+    # Start from non-provider session defaults, then restore only the parent's connection/model settings so global
+    # settings edits made after the parent started cannot leak into a child on another connection.
+    cfg = session.new_config(cwd, interactive=False)
+    for key in (*session.CONNECTION_SETTINGS, "accounts", "model_defaults", "connection_id", "pricing_per_token"):
+        cfg.pop(key, None)
+    for key in INHERITED_CONFIG_KEYS:
+        if key in parent_cfg:
+            cfg[key] = deepcopy(parent_cfg[key])
+    prov = providers.get(cfg.get("provider") or providers.RESPONSES)
+    cfg.setdefault("provider", prov.name)
+    if prov.api_base:
+        cfg.setdefault("api_base", prov.api_base)
+    cfg.setdefault("auth", "auto")
+    cfg.setdefault("api_key_env", None)
+    cfg.setdefault("reasoning_effort", session.DEFAULT_CONFIG["reasoning_effort"])
+    cfg.setdefault("model", session.DEFAULT_MODELS.get(prov.name))
+    cfg["max_turns"] = max_turns
+
+    parent_model = cfg.get("model")
+    switching_model = bool(model) and model != parent_model
+    if switching_model:
+        # Drop parent-model-specific pricing and window overrides before resolving the child model's own metadata.
+        cfg.pop("pricing_per_token", None)
+        cfg.pop("context_window", None)
+        gw = cfg.get("gateway")
         if isinstance(gw, dict) and gw.get("api_base"):
-            overrides.update(session.gateway_route(model, gw))
-        else:
-            overrides.pop("context_window", None)
-        overrides.update(session.model_changes({**parent_cfg, **overrides}, model))
+            cfg.update(session.gateway_route(model, gw))
+        # Call model_changes while cfg["model"] is still parent_model so switching away from a "persistent" model
+        # refits effort instead of hitting model_changes()'s same-model keep-persistent guard.
+        cfg.update(session.model_changes(cfg, model))
+        cfg["model"] = model
+        if (cfg.get("provider") != providers.RESPONSES
+                and not ((cfg.get("model_options") or {}).get(model) or {}).get("service_tier")):
+            cfg.pop("service_tier", None)
+        if not cfg.get("context_window") and not (cfg.get("provider") == providers.COPILOT and model == "auto"):
+            cfg["context_window"] = session.context_window(model)
+
+    offered = session.model_efforts(cfg, cfg.get("model"))
     if reasoning_effort:
-        overrides["reasoning_effort"] = reasoning_effort
-    return overrides
+        if not offered:
+            raise ValueError(f"reasoning_effort cannot be set for {cfg.get('model')}")
+        if reasoning_effort not in offered:
+            raise ValueError(
+                f"reasoning_effort {reasoning_effort!r} is not supported for {cfg.get('model')}; "
+                f"supported: {', '.join(offered)}"
+            )
+        cfg["reasoning_effort"] = reasoning_effort
+    elif cfg.get("reasoning_effort") != "persistent" or (switching_model and "persistent" not in offered):
+        cfg["reasoning_effort"] = session.fit_effort(cfg.get("reasoning_effort"), offered)
+
+    cfg["api_key_env"] = providers.key_env(cfg, providers.get(cfg.get("provider")))
+    return cfg
 
 
 class SubagentHost:
@@ -353,7 +471,14 @@ class SubagentHost:
                 raise ValueError(f"subagent cwd does not exist or is not a directory: {candidate}")
             child_cwd = candidate
 
-        overrides = _child_overrides(parent_cfg, model=model, reasoning_effort=reasoning_effort, max_turns=max_turns)
+        clean_model = _validate_model_id(model)
+        child_cfg = _child_config(
+            parent_cfg,
+            child_cwd,
+            model=clean_model,
+            reasoning_effort=reasoning_effort,
+            max_turns=max_turns,
+        )
         project = session.project_path(parent_info) is not None
         explicit_prompt = prompt_preset is not None or system_prompt is not None
         if explicit_prompt:
@@ -378,7 +503,7 @@ class SubagentHost:
         child_dir = session.create(
             child_cwd,
             interactive=False,
-            overrides=overrides,
+            config=child_cfg,
             project=project,
             web=self.web,
             subagent=subagent_info,
@@ -409,6 +534,7 @@ class SubagentHost:
             "root_id": root_id,
             "depth": depth,
             "model": cfg.get("model"),
+            "reasoning_effort": cfg.get("reasoning_effort"),
             "cwd": str(child_cwd),
             "prompt_preset": eff_preset,
             "prompt_label": prompts.label(eff_preset),
@@ -551,7 +677,7 @@ class SubagentHost:
             busy, status, _ = self._status_of(cid, cd, self._controllers.get(cid))
             if busy:
                 running += 1
-            elif status in ("error", "failed", "interrupted"):
+            elif status in ERROR_STATUSES or status == "interrupted":
                 failed += 1
             stack.extend(session.subagent_ids(cd))
         return {"direct": len(direct), "total": total, "running": running, "failed": failed}
@@ -756,7 +882,9 @@ class SubagentHost:
             "created_at": meta_sub.get("created_at") if meta_sub else None,
             "status": status,
             "busy": busy,
+            "error": _last_error_summary(d, meta, status),
             "model": cfg.get("model") or "",
+            "reasoning_effort": cfg.get("reasoning_effort") or "",
             "prompt_preset": str(header.get("prompt_preset") or prompts.DEFAULT_PRESET),
             "prompt_label": prompts.label(header.get("prompt_preset")),
             "prompt_source": str(meta_sub.get("prompt_source") or "inherited") if meta_sub else None,
@@ -903,7 +1031,7 @@ class SubagentTool:
                     self.cwd,
                     task=task,
                     title=title.strip() if isinstance(title, str) and title.strip() else None,
-                    model=model.strip() if isinstance(model, str) and model.strip() else None,
+                    model=model,
                     reasoning_effort=effort.strip() if isinstance(effort, str) and effort.strip() else None,
                     cwd=cwd.strip() if isinstance(cwd, str) and cwd.strip() else None,
                     max_turns=max_turns,

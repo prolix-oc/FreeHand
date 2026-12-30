@@ -771,3 +771,218 @@ def test_subagent_self_prompt_setting_can_be_disabled_via_settings(client):
         assert "## Subagent system prompt" not in (req.get("instructions") or "")
     finally:
         srv.close()
+
+
+def test_child_config_model_override_resets_pricing_window_persistent_and_isolates_globals(tmp_path, monkeypatch):
+    monkeypatch.setenv("FREEHAND_HOME", str(tmp_path / "home"))
+    parent_cfg = {
+        "provider": "openai-responses",
+        "model": "gpt-6.3-astra",
+        "api_base": "https://api.openai.com/v1",
+        "auth": "api_key",
+        "api_key_env": "OPENAI_API_KEY",
+        "reasoning_effort": "persistent",
+        "context_window": 1_050_000,
+        "pricing_per_token": {"input": 0.00009, "cached_input": 0.00001, "output": 0.00018},
+        "model_defaults": {
+            "reasoning_effort": "high",
+            "context_window": None,
+            "max_output_tokens": None,
+            "image_max_bytes": None,
+            "request_extra": None,
+            "service_tier": None,
+        },
+        "connection_id": "openai-main",
+    }
+
+    # Global settings changed to a different connection after parent started; none of it may leak into children.
+    session.save_setting("provider", "openai-chat")
+    session.save_setting("api_base", "https://other.example/v1")
+    session.save_setting("model", "other-model")
+    session.save_setting("max_output_tokens", 1234)
+    session.save_setting("service_tier", "priority")
+
+    same = subagents._child_config(parent_cfg, tmp_path)
+    assert same["provider"] == "openai-responses"
+    assert same["api_base"] == "https://api.openai.com/v1"
+    assert same["model"] == "gpt-6.3-astra"
+    assert same["reasoning_effort"] == "persistent"
+    assert same["pricing_per_token"] == parent_cfg["pricing_per_token"]
+    assert same["context_window"] == 1_050_000
+    assert same["model_defaults"]["context_window"] is None
+    assert same.get("max_output_tokens") is None
+    assert same.get("service_tier") is None
+
+    switched = subagents._child_config(parent_cfg, tmp_path, model="gpt-6.1-sol")
+    assert switched["model"] == "gpt-6.1-sol"
+    assert "pricing_per_token" not in switched
+    assert switched["context_window"] == 500_000
+    assert switched["reasoning_effort"] != "persistent"
+    assert switched["reasoning_effort"] in session.model_efforts(switched, "gpt-6.1-sol")
+    assert switched["model_defaults"]["context_window"] is None
+
+    # Grandchild switching again gets its own window instead of being pinned to the child's.
+    grandchild = subagents._child_config(switched, tmp_path, model="gpt-6.2-sol", reasoning_effort="low")
+    assert grandchild["model"] == "gpt-6.2-sol"
+    assert grandchild["context_window"] == 1_050_000
+    assert grandchild["reasoning_effort"] == "low"
+
+    with pytest.raises(ValueError, match="not supported"):
+        subagents._child_config(parent_cfg, tmp_path, model="gpt-6.1-sol", reasoning_effort="persistent")
+    with pytest.raises(ValueError, match="not supported"):
+        subagents._child_config(parent_cfg, tmp_path, model="gpt-6.1-sol", reasoning_effort="ultra")
+
+
+def test_child_config_gateway_routing_preserves_accounts_and_switches_protocol(tmp_path, monkeypatch):
+    monkeypatch.setenv("FREEHAND_HOME", str(tmp_path / "home"))
+    parent_cfg = {
+        "provider": "openai-responses",
+        "model": "gpt-6.1-sol",
+        "api_base": "https://gw.example/v1",
+        "auth": "api_key",
+        "api_key_env": "GW_KEY",
+        "reasoning_effort": "medium",
+        "service_tier": "priority",
+        "gateway": {
+            "api_base": "https://gw.example/v1",
+            "api_key_env": "GW_KEY",
+            "accounts": {"claude-": "acct-claude"},
+        },
+        "accounts": {"claude-": "acct-claude"},
+        "model_options": {"claude-haiku-4-5": {"max_output_tokens": 2048}},
+        "model_defaults": {
+            "reasoning_effort": "medium",
+            "context_window": None,
+            "max_output_tokens": None,
+            "image_max_bytes": None,
+            "request_extra": None,
+            "service_tier": None,
+        },
+    }
+
+    inherited = subagents._child_config(parent_cfg, tmp_path)
+    assert inherited["provider"] == "openai-responses"
+    assert inherited["accounts"] == {"claude-": "acct-claude"}
+    assert inherited["api_key_env"] == "GW_KEY"
+    assert inherited["service_tier"] == "priority"
+
+    routed = subagents._child_config(parent_cfg, tmp_path, model="claude-haiku-4-5")
+    assert routed["provider"] == "anthropic"
+    assert routed["api_base"] == "https://gw.example"
+    assert routed["api_key_env"] == "GW_KEY"
+    assert routed["accounts"] == {"claude-": "acct-claude"}
+    assert routed["context_window"] == 200_000
+    assert routed["max_output_tokens"] == 2048
+    assert "service_tier" not in routed
+
+
+def test_spawn_subagent_validates_inputs_overrides_model_and_surfaces_child_errors(client):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from fakes import SERVER_POLL_INTERVAL, send_json, send_sse, stream_events
+
+    seen_reqs: list[dict] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            body = json.loads(self.rfile.read(n))
+            seen_reqs.append(body)
+            model = body.get("model")
+            if model == "no-such-model":
+                send_json(self, 404, {"error": {"message": "The model `no-such-model` does not exist"}})
+                return
+            text = _last_user_text(body)
+            outputs = _tool_outputs(body)
+            if "GOOD_MODEL_CHILD" in text:
+                output = [say(f"Child ran on {model}.")]
+            elif "PARENT_MODEL_FLOW" in text:
+                if not outputs:
+                    output = [
+                        call("spawn_subagent", 1, task="GOOD_MODEL_CHILD", title="Fast worker",
+                             model="gpt-6.1-sol", reasoning_effort="low", wait=True),
+                        call("spawn_subagent", 2, task="BAD_MODEL_CHILD", title="Broken worker",
+                             model="no-such-model", wait=True),
+                    ]
+                else:
+                    output = [say("Parent finished inspecting both subagents.")]
+            else:
+                output = [say("Fallback")]
+            k = len(seen_reqs)
+            full = [{"type": "reasoning", "id": f"rs{k}", "summary": [], "encrypted_content": f"enc{k}"}] + output
+            resp = {"id": f"resp{k}", "status": "completed", "model": model, "output": full,
+                    "usage": {"input_tokens": 500, "input_tokens_details": {"cached_tokens": 100},
+                              "output_tokens": 40, "output_tokens_details": {"reasoning_tokens": 10}}}
+            if body.get("stream"):
+                send_sse(self, stream_events(resp))
+            else:
+                send_json(self, 200, resp)
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    url = f"http://127.0.0.1:{httpd.server_address[1]}"
+    threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": SERVER_POLL_INTERVAL}, daemon=True).start()
+    try:
+        _configure_fake(client.hub.cwd, url)
+        root_id = _create_root(client, "Model override root")
+        root_dir = session.sessions_dir() / root_id
+        tool = subagents.SubagentTool(root_dir, client.hub.cwd, client.hub.subagents)
+
+        # Validation failures reject cleanly before creating any child session.
+        bad_ctrl = json.loads(tool("spawn_subagent", {"task": "X", "model": "gpt-5\nmalicious"}))
+        assert bad_ctrl["ok"] is False
+        assert "control characters" in bad_ctrl["error"]
+
+        bad_len = json.loads(tool("spawn_subagent", {"task": "X", "model": "m" * 1001}))
+        assert bad_len["ok"] is False
+
+        bad_effort = json.loads(tool("spawn_subagent", {"task": "X", "model": "gpt-6.1-sol",
+                                                        "reasoning_effort": "bogus"}))
+        assert bad_effort["ok"] is False
+        assert "not supported" in bad_effort["error"]
+        assert session.subagent_ids(root_dir) == []
+
+        root_ctl = client.hub.controller(root_id)
+        status, _ = client.request(f"/api/sessions/{root_id}/message", {"text": "PARENT_MODEL_FLOW"})
+        assert status == 200
+        wait_until(lambda: not root_ctl.busy and root_ctl.agent.meta.get("turn", 0) >= 2, timeout=15)
+
+        good_reqs = [r for r in seen_reqs if r.get("model") == "gpt-6.1-sol"]
+        assert len(good_reqs) == 1
+        assert (good_reqs[0].get("reasoning") or {}).get("effort") == "low"
+
+        st_tree, tree = client.request(f"/api/sessions/{root_id}/subagents")
+        assert st_tree == 200
+        by_title = {n["title"]: n for n in tree["children"]}
+
+        good_node = by_title["Fast worker"]
+        assert good_node["model"] == "gpt-6.1-sol"
+        assert good_node["reasoning_effort"] == "low"
+        assert good_node["error"] == ""
+
+        bad_node = by_title["Broken worker"]
+        assert bad_node["model"] == "no-such-model"
+        assert bad_node["status"] == "error"
+        assert "no-such-model" in bad_node["error"]
+
+        # Parent tool outputs received the structured error on the failed child.
+        parent_final = seen_reqs[-1]
+        outputs = _tool_outputs(parent_final)
+        by_id = {o["id"]: o for o in outputs if o.get("ok") and o.get("id")}
+        assert by_id[good_node["id"]]["reply"] == "Child ran on gpt-6.1-sol."
+        assert by_id[good_node["id"]]["error"] == ""
+        assert by_id[bad_node["id"]]["status"] == "error"
+        assert by_id[bad_node["id"]]["reply"] == ""
+        assert "no-such-model" in by_id[bad_node["id"]]["error"]
+
+        # Newer un-journaled workbench.json error still surfaces via _last_error_summary.
+        bad_dir = session.sessions_dir() / bad_node["id"]
+        (bad_dir / ".state" / "workbench.json").write_text(
+            json.dumps({"outcome": "error", "time": time.time() + 10, "summary": "RuntimeError('boom')"}),
+            encoding="utf-8",
+        )
+        assert "boom" in subagents._last_error_summary(bad_dir, {}, "error")
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
