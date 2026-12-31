@@ -169,7 +169,6 @@ const sandbox = {
     pendingResolves.push(() => resolve(url.includes("child-1") ? childTreePayload : treePayload));
   }),
   guard: (fn) => fn,
-  openSession: () => {},
   openDrawer: () => {},
   closeDrawer: () => {},
   panelEmpty: () => new Element("div"),
@@ -185,7 +184,9 @@ const sandbox = {
 };
 sandbox.window = sandbox;
 
-vm.runInNewContext(fs.readFileSync(scriptPath, "utf8"), sandbox, { filename: scriptPath });
+vm.createContext(sandbox);
+vm.runInContext("function openSession() {}", sandbox);
+vm.runInContext(fs.readFileSync(scriptPath, "utf8"), sandbox, { filename: scriptPath });
 const sub = sandbox.window.freehandSubagents;
 
 const sessionSummary = {

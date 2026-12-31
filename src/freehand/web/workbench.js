@@ -1020,7 +1020,7 @@
             if (innerWidth <= 760) closeDrawer();
             return;
           }
-          openSession(s.id);
+          openSession(s.id, { activityPanel: body });
         };
         card.addEventListener("click", (event) => { if (!event.target.closest("button")) go(); });
         card.addEventListener("keydown", (event) => {
