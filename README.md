@@ -9,6 +9,7 @@
   <a href="https://github.com/prolix-oc/FreeHand"><img alt="Fork: prolix-oc/FreeHand" src="https://img.shields.io/badge/fork-prolix--oc%2FFreeHand-0E9FD8?style=for-the-badge&logo=github&logoColor=white&labelColor=0B0B0C"></a>
   <a href="https://github.com/microsoft/FreeHand"><img alt="Upstream: microsoft/FreeHand" src="https://img.shields.io/badge/upstream-microsoft%2FFreeHand-FF8A2A?style=for-the-badge&logo=github&logoColor=white&labelColor=0B0B0C"></a>
   <a href="https://arxiv.org/abs/2612.02442"><img alt="arXiv" src="https://img.shields.io/badge/arXiv-2612.02442-FF4A4A?style=for-the-badge&logo=arxiv&logoColor=white&labelColor=0B0B0C"></a>
+  <a href="https://discord.gg/FPwy4egNnw"><img alt="Join the FreeHand Discord" src="https://img.shields.io/badge/Discord-Join-5865F2?style=for-the-badge&logo=discord&logoColor=white&labelColor=0B0B0C"></a><br>
   <a href="pyproject.toml"><img alt="Python 3.10+" src="https://img.shields.io/badge/python-3.10+-D43DD0?style=for-the-badge&logo=python&logoColor=white&labelColor=0B0B0C"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-3A78FF?style=for-the-badge&labelColor=0B0B0C"></a>
 </p>
