@@ -1549,15 +1549,16 @@ class Handler(BaseHTTPRequestHandler):
                 if snapshot is None:
                     raise ApiError(409, "Conversation changed. Reopen it to see new messages.", "history_changed")
                 hello_seq = snapshot["seq"]
-                pending[0].update(snapshot=snapshot, seq=hello_seq)
+                pending[0].update(snapshot=snapshot, seq=hello_seq, state=c.state())
                 del snapshot  # don't keep a history page alive for the lifetime of the connection
+            else:
+                pending[0]["state"] = c.state()
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Connection", "close")
             self.end_headers()
             self.close_connection = True
-            pending[0]["state"] = c.state()
             while True:
                 if pending:
                     event: dict[str, Any] | None = pending.pop(0)
@@ -1572,7 +1573,8 @@ class Handler(BaseHTTPRequestHandler):
                     eid = f"id: {event['seq']}\n" if "seq" in event else ""
                     data = f"{eid}data: {json.dumps(event, ensure_ascii=False)}\n\n"
                 else:
-                    data = ": ping\n\n"
+                    # Named pings let EventSource detect zombie sockets without moving Last-Event-ID.
+                    data = "event: ping\ndata: {}\n\n"
                 self.wfile.write(data.encode("utf-8"))
                 self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, OSError):

@@ -404,7 +404,8 @@ class Controller:
         self.doing: dict[str, Any] | None = None          # what a working turn is at now, for Activity to show
         self.transport_notice: dict[str, Any] | None = None
         self.seq = 0
-        self.buffer: deque[dict[str, Any]] = deque(maxlen=500)   # recent events for SSE Last-Event-ID replay
+        # Hold several minutes of per-token streaming so mobile reconnects resume via Last-Event-ID without a reload.
+        self.buffer: deque[dict[str, Any]] = deque(maxlen=4096)
         # A tab can leave before a follow-up is returned. Keep it until the draft save succeeds.
         self.pending_returns: dict[str, dict[str, Any]] = {}
         self.titling = False
@@ -412,6 +413,11 @@ class Controller:
         self._said, self._said_at = "", -1                # the reply being streamed, and the items before it
         self._said_turn: int | None = None
         self._reply_start = 0                             # journal offset before the current call
+        # Complete in-flight state for clients connecting or reconnecting mid-turn before journal checkpoints land.
+        self._live_blocks: list[dict[str, Any]] = []
+        self._live_tool_output = ""
+        self._pending_user: dict[str, Any] | None = None
+        self._user_start = 0
         # Another Freehand process (the terminal, a second server) may run a turn of this session: it holds the
         # session's lock, and what it does goes into the journal. A watcher follows it for the page.
         self.elsewhere = self.locked_elsewhere()
@@ -440,6 +446,7 @@ class Controller:
                                             "summary": str(event.get("summary") or "")[:300]})
             except OSError:
                 pass  # An optional inbox marker must not make an otherwise completed turn fail.
+        user_journal_start = self._journal_size() if event.get("type") == "user" and not event.get("queued") else -1
         with self.lock:
             kind = event.get("type")
             if kind == "retry":
@@ -452,10 +459,53 @@ class Controller:
                 self.transport_notice = dict(event)
             elif kind in ("model_call", "turn_end"):
                 self.transport_notice = None
-            if kind == "text":                        # with its number, for a page that opens between two of them
-                self._said += event["delta"]
+            if kind == "user" and not event.get("queued"):
+                self._pending_user = {"type": "user", "text": event.get("text", ""),
+                                      "images": event.get("images", 0), "n": event.get("n")}
+                self._user_start = user_journal_start
+            elif kind == "model_call":
+                self._said = ""
+                self._live_blocks = []
+                self._pending_user = None
+            elif kind == "reasoning":
+                delta = event.get("delta") or ""
+                if delta:
+                    if (self._live_blocks and self._live_blocks[-1]["type"] == "reasoning"
+                            and not self._live_blocks[-1]["done"]):
+                        self._live_blocks[-1]["text"] += delta
+                    else:
+                        self._live_blocks.append({"type": "reasoning", "text": delta, "done": False})
+            elif kind == "text":                      # with its number, for a page that opens between two of them
+                delta = event.get("delta") or ""
+                self._said += delta
+                if delta:
+                    if self._live_blocks and self._live_blocks[-1]["type"] == "reasoning":
+                        self._live_blocks[-1]["done"] = True
+                    if self._live_blocks and self._live_blocks[-1]["type"] == "text":
+                        self._live_blocks[-1]["text"] += delta
+                    else:
+                        self._live_blocks.append({"type": "text", "text": delta, "done": False})
+            elif kind == "block_end":
+                if self._live_blocks and self._live_blocks[-1]["type"] == "reasoning":
+                    self._live_blocks[-1]["done"] = True
+            elif kind == "tool_start":
+                self._said = ""
+                self._live_blocks = []
+                self._live_tool_output = ""
+            elif kind == "tool_output":
+                delta = event.get("delta") or ""
+                if delta:
+                    self._live_tool_output = (self._live_tool_output + delta)[-OUTPUT_MAX:]
+            elif kind == "tool_end":
+                self._live_tool_output = ""
+            elif kind in ("retry", "transport_fallback"):
+                self._said = ""
+                self._live_blocks = []
             elif kind == "turn_end":
                 self._said = ""
+                self._live_blocks = []
+                self._live_tool_output = ""
+                self._pending_user = None
             self.seq += 1
             event = {**event, "seq": self.seq}
             if kind == "returned":
@@ -497,10 +547,10 @@ class Controller:
                         "at": time.time(), "status": "running"}
         return session.last_turn_preview(self.dir)
 
-    def _reply_written(self, start: int, size: int) -> bool:
-        # The agent appends to items before writing the assistant record. Only the latter is visible to history.
+    def _journal_kinds_since(self, start: int, size: int) -> set[str]:
         if size <= start:
-            return False
+            return set()
+        kinds: set[str] = set()
         with (self.dir / "log" / "journal.jsonl").open("rb") as stream:
             stream.seek(start)
             while stream.tell() < size:
@@ -508,16 +558,21 @@ class Controller:
                 if not line:
                     break
                 try:
-                    if json.loads(line).get("kind") == "assistant":
-                        return True
+                    kind = json.loads(line).get("kind")
                 except ValueError:
                     continue  # a partial record is not visible to history either
-        return False
+                if isinstance(kind, str):
+                    kinds.add(kind)
+        return kinds
+
+    def _reply_written(self, start: int, size: int) -> bool:
+        # The agent appends to items before writing the assistant record. Only the latter is visible to history.
+        return "assistant" in self._journal_kinds_since(start, size)
 
     def opening_history(self, recent: bool) -> dict[str, Any] | None:
         # A reply can move from the live buffer to the journal while a page is being read. Retry that handoff,
         # not every text delta, and never hold the stream lock during disk I/O.
-        for _ in range(3):
+        for _ in range(6):
             size = self._journal_size()
             page = self.history_index.page(self.dir) if recent else {"history": history(self.dir)}
             if page is None:
@@ -525,11 +580,29 @@ class Controller:
             with self.lock:
                 said, start, seq = self._said, self._reply_start, self.seq
                 turn = self._said_turn
+                live_blocks = [dict(b) for b in self._live_blocks]
+                live_tool_output = self._live_tool_output
+                pending_user = dict(self._pending_user) if self._pending_user else None
+                user_start = self._user_start
                 returned = list(self.pending_returns.values())
-            if said and self._reply_written(start, size):
-                said = ""
+            if said or live_blocks:
+                written = self._journal_kinds_since(start, size)
+                if "assistant" in written:
+                    said = ""
+                    live_blocks = []
+                elif "reasoning" in written:
+                    live_blocks = [b for b in live_blocks if b["type"] != "reasoning"]
+            entries = page.get("history") or []
+            last_entry = entries[-1] if entries else None
+            if not (isinstance(last_entry, dict) and last_entry.get("type") == "tool" and not last_entry.get("done")):
+                live_tool_output = ""
+            if pending_user and "user" in self._journal_kinds_since(user_start, size):
+                pending_user = None
+            live = None
+            if live_blocks or live_tool_output or pending_user:
+                live = {"turn": turn, "blocks": live_blocks, "tool_output": live_tool_output, "user": pending_user}
             if size == self._journal_size():
-                return {**page, "said": said, "said_turn": turn, "seq": seq, "returned": returned}
+                return {**page, "said": said, "said_turn": turn, "live": live, "seq": seq, "returned": returned}
         return None
 
     def replay_after(self, last_seq: int) -> list[dict[str, Any]] | None:
@@ -815,10 +888,8 @@ class Controller:
             self.emit({"type": "user", "text": text, "queued": True,
                        "queue_id": entry.get("id") if entry else None, "images": len(pictures), "pictures": pictures})
         elif kind == "retry":
-            self._said = ""                               # the call streams the whole reply again
             self.emit({"type": "retry", **data})
         elif kind == "transport_fallback":
-            self._said = ""
             self.emit({"type": kind, **data})
 
     def follow_output(self) -> None:
@@ -1228,7 +1299,11 @@ class Controller:
         try:
             status, summary = self.agent.submit(text, [p for p in parts if p], clear_cancel=False, on_cancel=stopped)
         except (Cancelled, KeyboardInterrupt):
-            self._said = ""
+            with self.lock:
+                self._said = ""
+                self._live_blocks = []
+                self._live_tool_output = ""
+                self._pending_user = None
             pending = self.agent.take_pending()
             with self.lock:
                 deferred, self.deferred = self.deferred, []

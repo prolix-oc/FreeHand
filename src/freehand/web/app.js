@@ -99,7 +99,7 @@ const view = {
   userMessages: new Set(), sending: false, diag: [], sent: [], files: [], commands: [], sidebar: null,
   asks: new Map(),                 // what each request that did not wait asked, by its id: see lateReply
   busyIds: null, changes: null, retry: null, retryTimer: null, retrySettle: null, callNodes: new Set(),
-  assetTicket: "", assetTimer: null, promptData: null,
+  assetTicket: "", assetTimer: null, promptData: null, lastSeq: null, lastStreamAt: 0, streamWatch: null,
 };
 // What only this browser needs to remember (which projects are folded): gone in a private window, and that is fine.
 const recall = (key, fallback) => {
@@ -232,9 +232,11 @@ const refreshAssetTicket = async (id) => {
     if (!current()) return;
     view.assetTicket = data.ticket;
     scheduleAssetTicket(id, data.expires_in);
-    // It had run out all the same (the computer slept past it): what the page built with it is refused now, so
-    // the session is loaded again, as it is after a lost connection.
-    if (data.ticket !== held && !historyRequest) guard(openSession)(id);
+    // It had run out all the same (the computer slept past it): reconnect with the renewed ticket without wiping
+    // in-flight streamed content when we already have a sequence cursor.
+    if (data.ticket !== held && !historyRequest) {
+      if (view.lastSeq != null) reconnectStream(id); else guard(openSession)(id);
+    }
   } catch {
     if (current()) view.assetTimer = setTimeout(() => { void refreshAssetTicket(id); }, 30000);
   }
@@ -2197,7 +2199,7 @@ function showEvent(ev) {
       break;
     case "hello":
     case "idle":
-      setState(ev.state);
+      if (!ev._snapshotApplied) setState(ev.state);
       if (!ev.state?.retry) clearRetry();
       if (ev.state?.retry && atWork(ev.state)) {
         retryState(ev.state.retry);
@@ -5061,6 +5063,10 @@ function stopListening() {
   notice("");
   if (dialog.open && dialog.classList.contains("rewind-dialog")) dialogResolve?.(null);
   view.reconnecting = false;
+  clearTimeout(view.streamWatch);
+  view.streamWatch = null;
+  view.lastSeq = null;
+  view.lastStreamAt = 0;
   if (view.stream) view.stream.close();
   view.stream = null;
   view.sentPics = null;
@@ -5373,8 +5379,27 @@ function drawOpening(data, opened = false) {
   setState(data.state);
   if (typeof window !== "undefined") window.freehandSubagents?.onSessionOpened(data);
   if (data.returned?.length) restoreFollowups(data.returned, opened);
-  view.replyTurn = data.said_turn;
-  if (data.said) show({ type: "text", delta: data.said, buffered: true });
+  view.lastSeq = Number.isInteger(data.seq) ? data.seq : null;
+  const live = data.live || null;
+  if (live?.user && !view.userMessages?.has(live.user.n)) {
+    show(live.user);
+  }
+  view.replyTurn = live?.turn ?? data.said_turn;
+  if (live?.blocks?.length) {
+    for (const block of live.blocks) {
+      if (block.type === "reasoning" && block.text) {
+        show({ type: "reasoning", delta: block.text, buffered: true });
+        if (block.done) show({ type: "block_end" });
+      } else if (block.type === "text" && block.text) {
+        show({ type: "text", delta: block.text, buffered: true });
+      }
+    }
+  } else if (data.said) {
+    show({ type: "text", delta: data.said, buffered: true });
+  }
+  if (live?.tool_output && view.tool) {
+    show({ type: "tool_output", delta: live.tool_output });
+  }
 }
 
 // carry: the session is being made for what is in the input (picking a model, sending): the text and the images
@@ -5462,59 +5487,133 @@ async function openSession(id, { carry = false, onOpen, activityPanel, fromHisto
   }
   refreshChanged();
   await new Promise((resolve) => {                // the stream is listening before anything is sent to the session
-    const stream = new EventSource(authURL(`/api/sessions/${id}/events?after=${data.seq}`));
-    view.stream = stream;
-    const ready = () => {
-      if (sessionReady === ready) sessionReady = null;
-      resolve();
-    };
-    sessionReady = ready;
-    let greeted = false, bufferedThrough = 0;
-    stream.onmessage = (message) => {
-      if (view.session !== id || view.stream !== stream) {
-        stream.close();
-        ready();
-        return;
-      }
-      const ev = JSON.parse(message.data);
-      if (ev.type === "question_drafts") {
-        // Only the IDs go back to the host. Unsubmitted answers stay in this window.
-        const ids = $("questions").firstElementChild?.drafted() || [];
-        api(at("question-draft"), { check: ev.check, ids }).catch((err) => {
-          if (view.stream === stream) notice(err.message);
-        });
-        return;
-      }
-      if (typeof notice === "function" && view.reconnecting) { view.reconnecting = false; notice(""); }
-      if (ev.type === "hello") {
-        if (ev.snapshot) drawOpening({ ...ev.snapshot, state: ev.state });
-        else if (greeted && !ev.resumed) {             // older servers cannot replace an expired snapshot in place
-          if (!historyRequest) guard(openSession)(id);
-          return;
-        }
-        greeted = true;
-        bufferedThrough = ev.seq;                    // missed events follow hello, before any live ones
-      } else if (ev.type === "text" && ev.seq <= bufferedThrough) ev.buffered = true;
-      show(ev);
-      ready();
-    };
-    stream.onerror = () => {
-      if (view.stream === stream && stream.readyState === EventSource.CLOSED) {
-        if (typeof notice === "function") {
-          view.reconnecting = true;
-          notice("Connection interrupted — reconnecting…");
-        }
-        // The browser gives up on non-200 (expired ticket or restart): probe /api/ping and recover or sign in.
-        watchServer(id, stream);
-      } else if (greeted && view.stream === stream && typeof notice === "function") {
-        view.reconnecting = true;
-        notice("Connection interrupted — reconnecting…");
-      }
-      ready();
-    };
+    connectStream(id, data.seq, resolve);
   });
   if (!current()) return false;
   return true;
+}
+
+const STREAM_STALE_MS = 35000;
+const STREAM_RESUME_STALE_MS = 25000;
+
+function connectStream(id, afterSeq, onReady = null) {
+  clearTimeout(view.streamWatch);
+  view.streamWatch = null;
+  const query = Number.isInteger(afterSeq) ? `?after=${afterSeq}` : "";
+  const stream = new EventSource(authURL(`/api/sessions/${id}/events${query}`));
+  view.stream = stream;
+  view.lastStreamAt = Date.now();
+  const ready = () => {
+    if (sessionReady === ready) sessionReady = null;
+    onReady?.();
+  };
+  if (onReady) sessionReady = ready;
+  let greeted = false, bufferedThrough = 0;
+  const touch = () => {
+    if (view.stream === stream) view.lastStreamAt = Date.now();
+  };
+  // Detect silent zombie-OPEN sockets after mobile sleep when server pings stop arriving.
+  const scheduleWatch = () => {
+    clearTimeout(view.streamWatch);
+    view.streamWatch = setTimeout(() => {
+      if (view.stream !== stream || view.session !== id) return;
+      const hidden = typeof document !== "undefined" && document.hidden;
+      const openState = typeof EventSource !== "undefined" ? EventSource.OPEN : 1;
+      if (!hidden && !view.reconnecting && stream.readyState === openState
+          && view.lastStreamAt && Date.now() - view.lastStreamAt > STREAM_STALE_MS) {
+        reconnectStream(id);
+        return;
+      }
+      scheduleWatch();
+    }, 10000);
+    view.streamWatch?.unref?.();
+  };
+  stream.onopen = touch;
+  stream.addEventListener?.("ping", () => {
+    touch();
+    if (view.stream === stream && typeof notice === "function" && view.reconnecting) {
+      view.reconnecting = false;
+      notice("");
+    }
+  });
+  stream.onmessage = (message) => {
+    if (view.session !== id || view.stream !== stream) {
+      stream.close();
+      ready();
+      return;
+    }
+    touch();
+    const ev = JSON.parse(message.data);
+    if (ev.type === "question_drafts") {
+      // Only the IDs go back to the host. Unsubmitted answers stay in this window.
+      const ids = $("questions").firstElementChild?.drafted() || [];
+      api(at("question-draft"), { check: ev.check, ids }).catch((err) => {
+        if (view.stream === stream) notice(err.message);
+      });
+      return;
+    }
+    if (typeof notice === "function" && view.reconnecting) { view.reconnecting = false; notice(""); }
+    if (ev.type === "hello") {
+      if (ev.snapshot) {
+        drawOpening({ ...ev.snapshot, state: ev.state });
+        if (Number.isInteger(ev.seq)) view.lastSeq = ev.seq;
+        greeted = true;
+        bufferedThrough = ev.seq;
+        show({ ...ev, _snapshotApplied: true });
+        ready();
+        return;
+      }
+      if (greeted && !ev.resumed) {                  // older servers cannot replace an expired snapshot in place
+        if (!historyRequest) guard(openSession)(id);
+        return;
+      }
+      // On a resumed stream, missed events up to ev.seq arrive right after hello, so keep view.lastSeq at the
+      // last event actually applied instead of skipping ahead to ev.seq.
+      if (!ev.resumed && Number.isInteger(ev.seq)) view.lastSeq = ev.seq;
+      greeted = true;
+      bufferedThrough = ev.seq;                      // missed events follow hello, before any live ones
+    } else {
+      if (Number.isInteger(ev.seq)) {
+        if (view.lastSeq != null && ev.seq <= view.lastSeq) {
+          ready();
+          return;
+        }
+        view.lastSeq = ev.seq;
+      }
+      if ((ev.type === "text" || ev.type === "reasoning") && ev.seq <= bufferedThrough) ev.buffered = true;
+    }
+    show(ev);
+    ready();
+  };
+  stream.onerror = () => {
+    if (view.stream === stream && stream.readyState === EventSource.CLOSED) {
+      if (typeof notice === "function") {
+        view.reconnecting = true;
+        notice("Connection interrupted — reconnecting…");
+      }
+      // The browser gives up on non-200 (expired ticket or restart): probe /api/ping and recover or sign in.
+      watchServer(id, stream);
+    } else if (greeted && view.stream === stream && typeof notice === "function") {
+      view.reconnecting = true;
+      notice("Connection interrupted — reconnecting…");
+    }
+    ready();
+  };
+  scheduleWatch();
+}
+
+function reconnectStream(id) {
+  if (!id || view.session !== id || historyRequest) return;
+  if (view.lastSeq == null || !view.assetTicket) {
+    guard(openSession)(id);
+    return;
+  }
+  const previous = view.stream;
+  clearTimeout(view.streamWatch);
+  view.streamWatch = null;
+  view.stream = null;
+  if (previous) previous.close();
+  connectStream(id, view.lastSeq);
 }
 
 function watchServer(id, stream) {
@@ -5523,9 +5622,24 @@ function watchServer(id, stream) {
     try {
       await api("/api/ping");
       if (view.stream !== stream || view.session !== id) return;
+      if (view.assetTicket && view.lastSeq != null) {
+        try {
+          const scope = encodeURIComponent(`/api/sessions/${id}/`);
+          const refreshed = await api(`/api/ticket?scope=${scope}&held=${encodeURIComponent(view.assetTicket)}`);
+          if (view.stream !== stream || view.session !== id) return;
+          if (refreshed?.ticket) {
+            view.assetTicket = String(refreshed.ticket);
+            scheduleAssetTicket(id, refreshed.expires_in);
+          }
+        } catch { /* fall through to full reload if ticket renewal fails */ }
+      }
+      if (view.stream !== stream || view.session !== id) return;
       view.reconnecting = false;
       notice("");
-      if (!historyRequest) guard(openSession)(id);       // back: the session again, as it now is
+      if (!historyRequest) {
+        if (view.lastSeq != null && view.assetTicket) reconnectStream(id);
+        else guard(openSession)(id);
+      }
     } catch (err) {
       if (view.stream !== stream || view.session !== id) return;
       notice(err.message);
@@ -9540,10 +9654,12 @@ if (desktop && desktop.onCommand) {                   // the application menu's 
   });
 }
 
-function resumeStream() {
-  if (view.session && (!view.stream || view.stream.readyState === EventSource.CLOSED) && !historyRequest) {
-    guard(openSession)(view.session);
-  }
+function resumeStream(force = false) {
+  if (!view.session || historyRequest) return;
+  const closed = !view.stream || view.stream.readyState === EventSource.CLOSED;
+  const stale = Boolean(view.lastStreamAt && Date.now() - view.lastStreamAt > STREAM_RESUME_STALE_MS);
+  const rewake = force && view.stream?.readyState !== EventSource.CONNECTING;
+  if (closed || stale || rewake) reconnectStream(view.session);
 }
 // Back to the page: the session open is seen now (the tab's mark goes), and what changed meanwhile is drawn.
 document.addEventListener("visibilitychange", () => {
@@ -9553,7 +9669,8 @@ document.addEventListener("visibilitychange", () => {
   resumeStream();
   if (view.overview) drawSessions();
 });
-window.addEventListener("pageshow", (event) => { if (event.persisted) resumeStream(); });
+window.addEventListener("pageshow", (event) => { if (event.persisted) resumeStream(true); });
+window.addEventListener("online", () => { resumeStream(true); });
 
 // A session's address pasted into a tab that has the page open, or Back and Forward, change the hash: that session
 // opens. (The page's own pushState fires no hashchange.)
