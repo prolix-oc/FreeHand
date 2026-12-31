@@ -1946,4 +1946,10 @@ export default {
   "Updated default model.": "Modello predefinito aggiornato.",
   "Use in this chat": "Usa in questa chat",
   "Apply": "Applica",
+  "Fork session": "Dirama sessione",
+  "Fork from here": "Dirama da qui",
+  "Fork from before this message": "Dirama prima di questo messaggio",
+  "Open parent session": "Apri sessione principale",
+  "forked into a new chat": "diramato in una nuova chat",
+  "copy this conversation into a new session": "copia questa conversazione in una nuova sessione",
 };

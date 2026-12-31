@@ -86,8 +86,8 @@ MAX_LISTED = 60                                   # projects in the sidebar, and
 PICTURE = re.compile(r"\d{4}\.(png|jpg|gif|webp)")    # an image kept with a session (export.store_image)
 BLOB_DIGEST = re.compile(r"[0-9a-f]{64}")
 # the page's own slash commands: a command file or skill of the same name does not take their place
-PAGE_COMMANDS = ("new", "model", "effort", "prompt", "diff", "undo", "rewind", "context", "rename", "export", "copy",
-                 "mcp", "skills", "login", "settings", "help", "pin", "archive", "add-dir", "remove-dir")
+PAGE_COMMANDS = ("new", "model", "effort", "prompt", "diff", "undo", "rewind", "fork", "context", "rename", "export",
+                 "copy", "mcp", "skills", "login", "settings", "help", "pin", "archive", "add-dir", "remove-dir")
 SETTINGS = {"show_thinking": (None, "titles", "full", "off"), "web_theme": (None, "system", "light", "dark"),
             "notify": (None, "bell", "system", "off"),
             **dict.fromkeys(session.CONVERSATION_DEFAULTS, (None, False, True))}
@@ -1832,6 +1832,18 @@ class Handler(BaseHTTPRequestHandler):
                 return {"state": c.state()}
             if action == "branch":
                 return {"id": c.branch(int(data.get("n", -1))).name}
+            if action == "fork":
+                raw_n = data.get("n")
+                if raw_n is not None and type(raw_n) is not int:
+                    raise ApiError(400, "Message index must be an integer.")
+                mode = str(data.get("mode") or "after")
+                if mode not in ("after", "before"):
+                    raise ApiError(400, "Fork mode must be before or after.")
+                forked = c.fork(raw_n, mode=mode)
+                out: dict[str, Any] = {"id": forked["id"]}
+                if "prefill" in forked:
+                    out["prefill"] = forked["prefill"]
+                return out
             if action == "delete":
                 hub.remove(parts[2])
                 return {"ok": True}

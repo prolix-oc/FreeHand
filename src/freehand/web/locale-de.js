@@ -1942,4 +1942,10 @@ export default {
   "Updated default model.": "Standardmodell aktualisiert.",
   "Use in this chat": "In diesem Chat verwenden",
   "Apply": "Anwenden",
+  "Fork session": "Sitzung abzweigen",
+  "Fork from here": "Von hier abzweigen",
+  "Fork from before this message": "Vor dieser Nachricht abzweigen",
+  "Open parent session": "Übergeordnete Sitzung öffnen",
+  "forked into a new chat": "in einen neuen Chat abgezweigt",
+  "copy this conversation into a new session": "diese Unterhaltung in eine neue Sitzung kopieren",
 };

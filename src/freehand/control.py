@@ -13,7 +13,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import tempfile
 import threading
 import time
@@ -652,6 +651,7 @@ class Controller:
                 "request_user_input": cfg.get("request_user_input", True) is True,
                 "next_question": cfg.get("next_question") is True, "suggestion_turn": self.suggestion_turn,
                 "failed_command": None if self.busy else m.get("last_failed_command"),
+                "forked_from": info.get("forked_from"),
                 "provider": cfg.get("provider") or "openai-responses", "models_scope": ui.models_scope(cfg),
                 # which saved connection it runs on: the picker keeps recent and favorite models per connection
                 "connection": cfg.get("connection_id") or "current",
@@ -1730,59 +1730,74 @@ class Controller:
             self.agent.notes.append(f"[harness] the user put back their own changes to these files: {files}.")
         return {"files": [{"status": s, "path": p} for s, p in done]}
 
-    def branch(self, n: int) -> Path:
-        """A new session holding this one up to the end of the turn the person's message number *n* started: the
-        transcript, the journal it is shown from, the images and the file snapshots. This session is left as it is,
-        and so are the files in the folder: both sessions work on them."""
-        if self.busy:
+    def fork(self, n: int | None = None, *, mode: str = "after") -> dict[str, Any]:
+        """Fork this session into a new independent session (whole conversation, or before/after message *n*)."""
+        if mode not in ("after", "before"):
+            raise ControlError("Fork mode must be before or after.")
+        info = session.info(self.dir)
+        title = info.get("title") or ""
+        if n is None:
+            if not self.busy and not self.elsewhere:
+                self._wait_snapshot()
+                self.agent.sync()
+                self.agent.load_transcript_if_edited(when="between turns")
+                if not self.agent.items and self.asked_count() == 0:
+                    raise ControlError("Nothing to fork yet: send a message first.")
+                items, messages = list(self.agent.items), self.messages()
+            else:
+                # Snapshot the last committed disk state so a running session can still be forked from the sidebar.
+                items, messages = None, None
+            d = session.fork(
+                self.dir, items=items, messages=messages, interactive=True, web=True,
+                forked_from={"id": self.dir.name, "title": title, "turn": None, "mode": "full"},
+            )
+            return {"path": d, "id": d.name}
+
+        if self.busy or self.elsewhere:
             raise ControlError("This waits until the model is done.")
         self._wait_snapshot()
+        self.agent.sync()
+        self.agent.load_transcript_if_edited(when="between turns")
         shown = self.asked()
         if not 0 <= n < len(shown):
-            raise ControlError("There is no such reply to branch from.")
+            raise ControlError("There is no such message to fork from.")
         records = self.messages()
         offset = len(shown) - len(records)                 # records line up with the newest messages
-        items, kept = list(self.agent.items), records[:max(n + 1 - offset, 0)]
-        if n + 1 < len(shown):                             # a reply before the last: cut before the next message
-            nxt = n + 1
-            record = records[nxt - offset] if 0 <= nxt - offset < len(records) else None
+        keep_users = n + 1 if mode == "after" else n
+        items = list(self.agent.items)
+        kept = records[:max(keep_users - offset, 0)]
+        rewind_users: int | None = None
+        if keep_users < len(shown):
+            cut_idx = keep_users
+            record = records[cut_idx - offset] if 0 <= cut_idx - offset < len(records) else None
             firsts = [(e["text"].strip().splitlines() or [""])[0] for e in shown]
-            cut = self.cut_point(record, shown[nxt]["text"], sum(1 for f in firsts[:nxt] if f == firsts[nxt]))
+            cut = self.cut_point(record, shown[cut_idx]["text"],
+                                 sum(1 for f in firsts[:cut_idx] if f == firsts[cut_idx]))
+            if cut is None and record is not None:
+                at = int(record.get("items") or 0)
+                if 0 <= at < len(items) and items[at].get("role") == "user":
+                    cut = at
             if cut is None:
-                raise ControlError("A context edit took the next message out of the transcript, so the conversation "
-                                   "cannot be cut after this reply.")
+                raise ControlError("A context edit took the target message out of the transcript, so the conversation "
+                                   "cannot be forked at this point.")
             items = items[:cut]
-        d = session.create(self.cwd, interactive=True, project=session.project_path(session.info(self.dir)) is not None)
-        for name in ("config.json", "prompt.md", "snapshots.json"):
-            if (self.dir / name).exists():
-                shutil.copy2(self.dir / name, d / name)
-        src_preset = session.info(self.dir).get("prompt_preset")
-        if src_preset:
-            branched = session._header(d)
-            branched["prompt_preset"] = src_preset
-            session._atomic_write_json(d / "session.json", branched)
-        for name in ("images", imagefiles.DIRECTORY, "snapshots.git"):
-            if (self.dir / name).is_dir():
-                shutil.copytree(self.dir / name, d / name)
-        (d / "log").mkdir(exist_ok=True)
-        session.copy_journal(self.dir, d)
-        if n + 1 < len(shown):                             # what came after, taken back as a rewind takes it back
-            with open(d / "log" / "journal.jsonl", "a", encoding="utf-8") as f:
-                f.write(json.dumps({"ts": round(time.time(), 3), "turn": self.agent.meta.get("turn", 0),
-                                    "kind": "rewind", "users": n + 1}) + "\n")
-        session._atomic_write_json(d / "messages.json", kept)
-        (d / ".state").mkdir(exist_ok=True)
-        meta = {**self.agent.meta, "status": "idle", "finish_summary": None}
-        session._atomic_write_json(d / ".state" / "meta.json", meta)
-        copy = Agent(d)                                    # writes the transcript with its hash and last good copy
-        copy.log_to_stderr = False
-        copy.start()
-        copy.items = items
-        copy.save_transcript()
-        copy.save_meta()
-        title = session.info(self.dir).get("title") or "Untitled"
-        session.set_title(d, title if title.endswith("(branch)") else f"{title} (branch)")
-        return d
+            rewind_users = keep_users
+        d = session.fork(
+            self.dir, items=items, messages=kept, rewind_users=rewind_users,
+            interactive=True, web=True, trim_snapshots=(rewind_users is not None),
+            clear_edit_state=(rewind_users is not None),
+            forked_from={"id": self.dir.name, "title": title, "turn": n, "mode": mode},
+        )
+        result: dict[str, Any] = {"path": d, "id": d.name}
+        if mode == "before":
+            asked = [e for e in history(self.dir) if e["type"] == "user" and e.get("n") == n]
+            pictures = asked[0].get("pictures", []) if asked else []
+            result["prefill"] = {"text": shown[n]["text"], "pictures": pictures}
+        return result
+
+    def branch(self, n: int) -> Path:
+        """A new session holding this one up to the end of the turn the person's message number *n* started."""
+        return self.fork(n, mode="after")["path"]
 
     IMAGE_FILE_MAX = 20_000_000
 

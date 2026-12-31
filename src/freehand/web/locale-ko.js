@@ -1725,4 +1725,10 @@ export default {
   "Updated default model.": "기본 모델을 업데이트했습니다.",
   "Use in this chat": "이 채팅에서 사용",
   "Apply": "적용",
+  "Fork session": "세션 포크",
+  "Fork from here": "여기서 포크",
+  "Fork from before this message": "이 메시지 이전부터 포크",
+  "Open parent session": "상위 세션 열기",
+  "forked into a new chat": "새 채팅으로 포크했습니다",
+  "copy this conversation into a new session": "이 대화를 새 세션으로 복사",
 };

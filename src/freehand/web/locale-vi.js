@@ -1890,4 +1890,10 @@ export default {
   "Updated default model.": "Đã cập nhật mô hình mặc định.",
   "Use in this chat": "Dùng trong trò chuyện này",
   "Apply": "Áp dụng",
+  "Fork session": "Phân nhánh phiên",
+  "Fork from here": "Phân nhánh từ đây",
+  "Fork from before this message": "Phân nhánh từ trước tin nhắn này",
+  "Open parent session": "Mở phiên gốc",
+  "forked into a new chat": "đã phân nhánh sang cuộc trò chuyện mới",
+  "copy this conversation into a new session": "sao chép cuộc trò chuyện này sang phiên mới",
 };

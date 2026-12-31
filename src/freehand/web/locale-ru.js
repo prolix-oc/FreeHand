@@ -1905,4 +1905,10 @@ export default {
   "Updated default model.": "Модель по умолчанию обновлена.",
   "Use in this chat": "Использовать в этом чате",
   "Apply": "Применить",
+  "Fork session": "Ответвить сессию",
+  "Fork from here": "Ответвить отсюда",
+  "Fork from before this message": "Ответвить до этого сообщения",
+  "Open parent session": "Открыть родительскую сессию",
+  "forked into a new chat": "ответвлено в новый чат",
+  "copy this conversation into a new session": "скопировать этот диалог в новую сессию",
 };

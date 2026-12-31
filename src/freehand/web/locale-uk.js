@@ -1910,4 +1910,10 @@ export default {
   "Updated default model.": "Модель за замовчуванням оновлено.",
   "Use in this chat": "Використати в цьому чаті",
   "Apply": "Застосувати",
+  "Fork session": "Відгалузити сесію",
+  "Fork from here": "Відгалузити звідси",
+  "Fork from before this message": "Відгалузити до цього повідомлення",
+  "Open parent session": "Відкрити батьківську сесію",
+  "forked into a new chat": "відгалужено в новий чат",
+  "copy this conversation into a new session": "скопіювати цю розмову в нову сесію",
 };

@@ -1912,4 +1912,10 @@ export default {
   "Updated default model.": "Zaktualizowano domyślny model.",
   "Use in this chat": "Użyj w tym czacie",
   "Apply": "Zastosuj",
+  "Fork session": "Rozwidl sesję",
+  "Fork from here": "Rozwidl stąd",
+  "Fork from before this message": "Rozwidl przed tą wiadomością",
+  "Open parent session": "Otwórz sesję nadrzędną",
+  "forked into a new chat": "rozwidlono do nowego czatu",
+  "copy this conversation into a new session": "skopiuj tę rozmowę do nowej sesji",
 };

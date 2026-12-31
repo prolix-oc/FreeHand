@@ -1897,4 +1897,10 @@ export default {
   "Updated default model.": "Varsayılan model güncellendi.",
   "Use in this chat": "Bu sohbette kullan",
   "Apply": "Uygula",
+  "Fork session": "Oturumu çatalla",
+  "Fork from here": "Buradan çatalla",
+  "Fork from before this message": "Bu mesajdan öncesinden çatalla",
+  "Open parent session": "Üst oturumu aç",
+  "forked into a new chat": "yeni bir sohbete çatallandı",
+  "copy this conversation into a new session": "bu konuşmayı yeni bir oturuma kopyala",
 };

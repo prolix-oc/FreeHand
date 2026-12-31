@@ -1665,4 +1665,10 @@ export default {
   "Updated default model.": "已更新預設模型。",
   "Use in this chat": "用於此對話",
   "Apply": "套用",
+  "Fork session": "分支工作階段",
+  "Fork from here": "從此處分支",
+  "Fork from before this message": "從此訊息之前分支",
+  "Open parent session": "開啟父工作階段",
+  "forked into a new chat": "已分支到新對話",
+  "copy this conversation into a new session": "將此對話複製到新工作階段",
 };

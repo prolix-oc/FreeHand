@@ -1721,4 +1721,10 @@ export default {
   "Updated default model.": "デフォルトモデルを更新しました。",
   "Use in this chat": "このチャットで使う",
   "Apply": "適用",
+  "Fork session": "セッションをフォーク",
+  "Fork from here": "ここからフォーク",
+  "Fork from before this message": "このメッセージの前からフォーク",
+  "Open parent session": "元のセッションを開く",
+  "forked into a new chat": "新しいチャットにフォークしました",
+  "copy this conversation into a new session": "この会話を新しいセッションにコピー",
 };

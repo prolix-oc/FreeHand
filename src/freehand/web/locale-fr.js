@@ -1962,4 +1962,10 @@ export default {
   "Updated default model.": "Modèle par défaut mis à jour.",
   "Use in this chat": "Utiliser dans ce chat",
   "Apply": "Appliquer",
+  "Fork session": "Dupliquer la session",
+  "Fork from here": "Dupliquer à partir d'ici",
+  "Fork from before this message": "Dupliquer avant ce message",
+  "Open parent session": "Ouvrir la session parente",
+  "forked into a new chat": "dupliqué dans une nouvelle discussion",
+  "copy this conversation into a new session": "copier cette conversation dans une nouvelle session",
 };

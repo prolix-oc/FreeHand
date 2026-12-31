@@ -1737,6 +1737,8 @@ function userNode(ev, sent) {
   action("copy", "Copy", (e) => copy(ev.text, "message copied", e.currentTarget));
   if (ev.n !== undefined) {
     node.dataset.n = ev.n;
+    action("branch", "Fork from before this message",
+      () => forkSession(view.session, { n: ev.n, mode: "before" }), "fork");
     action("rewind", "Go back to before this message", () => rewind(ev.n, ev.text), "back");
   }
   node.append(actions);
@@ -2181,7 +2183,9 @@ function answerFoot(node, n, ended) {
     foot.append(b);
   };
   button("copy", "Copy", (e) => copy(node.dataset.raw || "", "reply copied", e.currentTarget));
-  if (Number.isInteger(n) && n >= 0) button("branch", "Branch in new chat", () => branch(n));
+  if (Number.isInteger(n) && n >= 0) {
+    button("branch", "Fork from here", () => forkSession(view.session, { n, mode: "after" }));
+  }
   if (ended > 0) {
     const time = el("time", "", clockTime(ended));
     time.dateTime = new Date(ended).toISOString();
@@ -4872,6 +4876,8 @@ function sessionMenu(id, title, flags = {}, anchor = $("more"), extra = []) {
   };
   return [
     ["Rename", () => renameSession(id, title)],
+    ["Fork session", () => forkSession(id)],
+    ...(flags.forked_from?.id ? [["Open parent session", () => guard(openSession)(flags.forked_from.id)]] : []),
     ...(flags.archived ? [] : [[flags.pinned ? "Unpin" : "Pin to the top", () => flagSession(id, "pinned",
                                                                                          !flags.pinned)]]),
     ...(flags.archived || atWork(flags) || unreadRow(flags) ? [] : [["Mark as unread", markUnread]]),
@@ -6623,6 +6629,8 @@ const COMMANDS = [
   ["/diff", "what the files changed since your last message", () => showChanges()],
   ["/undo", "put the files back as they were before your last message", () => undo()],
   ["/rewind", "go back to before one of your messages", () => pickRewind()],
+  ["/fork", "copy this conversation into a new session",
+   () => (view.session ? forkSession(view.session) : toast("there is no session yet"))],
   ["/context", "look inside the model's context", () => showContext()],
   ["/rename", "give this session a title",
    () => (view.session ? renameSession(view.session, view.state.title) : toast("there is no session yet"))],
@@ -8099,13 +8107,26 @@ const tryAgain = guard(async (turn, button) => {
   }
 }, true);
 
-const branch = guard(async (n) => {
-  if (view.state && view.state.busy) { toast("this waits until the model is done"); return; }
-  const done = await api(at("branch"), { n });
+const forkSession = guard(async (id, opts = {}) => {
+  if (!id) { toast("there is no session yet"); return; }
+  if (opts.n !== undefined && id === view.session && atWork(view.state)) {
+    toast("this waits until the model is done");
+    return;
+  }
+  const body = opts.n !== undefined ? { n: opts.n, mode: opts.mode || "after" } : {};
+  const done = await api(`/api/sessions/${id}/fork`, body);
   await openSession(done.id);
+  if (done.prefill) {
+    if (done.prefill.text) restoreUserMessage(done.prefill.text);
+    if (done.prefill.pictures?.length) await attachStored(done.prefill.pictures);
+    keepDraft();
+    input.focus();
+  }
   loadOverview();
-  toast("branched into a new chat");
+  toast("forked into a new chat");
 });
+
+const branch = (n) => forkSession(view.session, { n, mode: "after" });
 
 function pickRewind() {
   const mine = [...log.querySelectorAll(".you .back")];

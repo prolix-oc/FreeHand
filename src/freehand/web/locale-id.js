@@ -1911,4 +1911,10 @@ export default {
   "Updated default model.": "Model default diperbarui.",
   "Use in this chat": "Gunakan di obrolan ini",
   "Apply": "Terapkan",
+  "Fork session": "Cabangkan sesi",
+  "Fork from here": "Cabangkan dari sini",
+  "Fork from before this message": "Cabangkan sebelum pesan ini",
+  "Open parent session": "Buka sesi induk",
+  "forked into a new chat": "dicabangkan ke obrolan baru",
+  "copy this conversation into a new session": "salin percakapan ini ke sesi baru",
 };

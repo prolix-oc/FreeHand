@@ -1192,7 +1192,8 @@ def _details(d: Path, data: dict[str, Any]) -> dict[str, Any]:
         data["has_messages"] = bool(records)
     except (FileNotFoundError, ValueError, KeyError, TypeError, IndexError):
         data["asked"], data["has_messages"] = 0.0, False
-    data["asked"] = data["asked"] or data["updated"]
+    forked_at = float(data.get("forked_at") or 0.0)
+    data["asked"] = max(data["asked"], forked_at) or data["updated"]
     data["title"] = data.get("title") or first_user_text(d)
     data["last_turn"] = last_turn_preview(d)
     data["subagent_ids"] = subagent_ids(d)
@@ -1345,27 +1346,79 @@ def copy_journal(src: Path, new: Path) -> None:
     os.replace(tmp, target)
 
 
+def _trim_snapshots_file(src_path: Path, dst_path: Path, kept_messages: list[dict[str, Any]]) -> None:
+    """Keep only snapshots up through the last commit referenced by *kept_messages*."""
+    try:
+        entries = json.loads(osutil.read_text(src_path))
+    except (FileNotFoundError, ValueError, OSError):
+        return
+    if not isinstance(entries, list):
+        return
+    kept_commits = {str(m["commit"]) for m in kept_messages if isinstance(m, dict) and m.get("commit")}
+    if not kept_commits:
+        _atomic_write_json(dst_path, [])
+        return
+    last_idx = -1
+    for i, entry in enumerate(entries):
+        if isinstance(entry, dict) and str(entry.get("commit") or "") in kept_commits:
+            last_idx = i
+    _atomic_write_json(dst_path, entries[:last_idx + 1] if last_idx >= 0 else [])
+
+
 def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict[str, Any]] | None = None,
-         rewind_users: int | None = None) -> Path:
+         rewind_users: int | None = None, *, interactive: bool | None = None, web: bool = False,
+         forked_from: dict[str, Any] | None = None, trim_snapshots: bool = False,
+         clear_edit_state: bool = False) -> Path:
     """A new session in *d*'s folder holding its conversation: the transcript (or *items*, the part of it kept),
     the journal it is shown from (with a rewind of every message from number *rewind_users* on), the message
     records (or *messages*), the images and the file snapshots; titled "… (branch)". *d* is left as it is, and so
     are the files in the folder: both sessions work on them. (/fork in the terminal, `--resume ID --fork`.)"""
     import shutil
 
-    from freehand.runtime.agent import Agent
+    from freehand.runtime.agent import NO_RESULT, Agent
     if items is None:
         items = _transcript_items(d)
     src = info(d)
-    new = create(Path(src.get("cwd") or Path.cwd()), interactive=bool(src.get("interactive", True)),
-                 project=project_path(src) is not None)
-    for name in ("config.json", "prompt.md", "snapshots.json"):
+    is_interactive = bool(src.get("interactive", True)) if interactive is None else interactive
+    wt_src = src.get("worktree")
+    proj = project_path(src)
+    worktree = {"project": proj, **wt_src} if isinstance(wt_src, dict) and proj else None
+    new = create(Path(src.get("cwd") or Path.cwd()), interactive=is_interactive,
+                 project=proj is not None, worktree=worktree)
+    for name in ("config.json", "prompt.md"):
         if (d / name).exists():
             shutil.copy2(d / name, new / name)
+    if subagent_meta(d) is not None and is_interactive and (new / "prompt.md").exists():
+        # A forked subagent becomes a standalone user chat, so strip subagent-only instructions.
+        raw_prompt = osutil.read_text(new / "prompt.md").rstrip() + "\n"
+        base = prompts.strip_session_notes(
+            raw_prompt,
+            display_note=DISPLAY_NOTE,
+            interactive_note=INTERACTIVE_NOTE,
+            extra_notes=(SUBAGENT_SELF_PROMPT_NOTE,),
+        ).replace(SUBAGENT_SELF_PROMPT_NOTE.strip(), "").rstrip()
+        notes = [DISPLAY_NOTE.strip()] if web else []
+        notes.append(INTERACTIVE_NOTE.strip())
+        (new / "prompt.md").write_text(base + "\n\n" + "\n\n".join(notes) + "\n", encoding="utf-8")
+    if messages is None:
+        try:
+            messages = json.loads(osutil.read_text((d / "messages.json")))
+        except (FileNotFoundError, ValueError):
+            messages = []
+    if (d / "snapshots.json").exists():
+        if trim_snapshots:
+            _trim_snapshots_file(d / "snapshots.json", new / "snapshots.json", messages)
+        else:
+            shutil.copy2(d / "snapshots.json", new / "snapshots.json")
+    new_info = _header(new)
     if src.get("prompt_preset"):
-        new_info = _header(new)
         new_info["prompt_preset"] = src["prompt_preset"]
-        _atomic_write_json(new / "session.json", new_info)
+    if forked_from:
+        new_info["forked_from"] = dict(forked_from)
+    else:
+        new_info["forked_from"] = {"id": d.name, "title": src.get("title") or "", "turn": None, "mode": "full"}
+    new_info["forked_at"] = time.time()
+    _atomic_write_json(new / "session.json", new_info)
     for name in ("images", imagefiles.DIRECTORY, "snapshots.git"):
         if (d / name).is_dir():
             shutil.copytree(d / name, new / name)
@@ -1380,19 +1433,22 @@ def fork(d: Path, items: list[dict[str, Any]] | None = None, messages: list[dict
         with open(new / "log" / "journal.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps({"ts": round(time.time(), 3), "turn": meta.get("turn", 0), "kind": "rewind",
                                 "users": rewind_users}) + "\n")
-    if messages is None:
-        try:
-            messages = json.loads(osutil.read_text((d / "messages.json")))
-        except (FileNotFoundError, ValueError):
-            messages = []
     _atomic_write_json(new / "messages.json", messages)
     (new / ".state").mkdir(exist_ok=True)
     meta = {**meta, "status": "idle", "finish_summary": None}
+    meta.pop("last_failed_command", None)
+    if clear_edit_state:
+        meta.pop("transcript_edit_pending", None)
+        meta.pop("transcript_edit_tail", None)
+    if not items:
+        meta.update(turn=0, last_context_tokens=0, last_cached_tokens=0)
     _atomic_write_json(new / ".state" / "meta.json", meta)
     copy = Agent(new)                               # writes the transcript with its hash and last good copy
     copy.log_to_stderr = False
     copy.start()
     copy.items = list(items)
+    # Close any open tool calls (e.g. forking a running or crashed session) so the fork can immediately continue.
+    copy.provider.pair_calls(copy.items, NO_RESULT)
     copy.save_transcript()
     copy.save_meta()
     title = src.get("title") or "Untitled"

@@ -1909,4 +1909,10 @@ export default {
   "Updated default model.": "Modelo padrão atualizado.",
   "Use in this chat": "Usar neste chat",
   "Apply": "Aplicar",
+  "Fork session": "Bifurcar sessão",
+  "Fork from here": "Bifurcar daqui",
+  "Fork from before this message": "Bifurcar antes desta mensagem",
+  "Open parent session": "Abrir sessão pai",
+  "forked into a new chat": "bifurcado em um novo chat",
+  "copy this conversation into a new session": "copiar esta conversa para uma nova sessão",
 };

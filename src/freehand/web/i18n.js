@@ -1646,6 +1646,12 @@
     "Updated default model.": "已更新默认模型。",
     "Use in this chat": "用于此对话",
     "Apply": "应用",
+    "Fork session": "分支会话",
+    "Fork from here": "从此处分支",
+    "Fork from before this message": "从此消息之前分支",
+    "Open parent session": "打开父会话",
+    "forked into a new chat": "已分支到新对话",
+    "copy this conversation into a new session": "将此对话复制到新会话",
   };
 
   // Match preformatted UI labels only. New dynamic labels should use tr(key, ...values) directly.
