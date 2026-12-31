@@ -1870,4 +1870,9 @@ export default {
   "Remove worktree?": "Xóa cây làm việc?",
   "Remove skill?": "Xóa kỹ năng?",
   "restored": "Đã khôi phục",
+  "Edit command": "Sửa lệnh",
+  "Run & continue": "Chạy và tiếp tục",
+  "Run only": "Chỉ chạy",
+  "Wait until the model finishes before editing a command.": "Hãy đợi mô hình hoàn tất trước khi sửa lệnh.",
+  "Enter a command to run.": "Nhập lệnh để chạy.",
 };

@@ -719,7 +719,24 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
 .receipt .again, .receipt .edit-last { flex: none; margin: -2px 0 -2px 4px; padding: 1px 9px;
   border: 1px solid var(--hair); border-radius: var(--radius-s); background: none; font: inherit;
   color: var(--soft); cursor: pointer; }
-.receipt .again:hover, .receipt .edit-last:hover { background: var(--hover); color: var(--ink); }
+.receipt .again:hover, .receipt .edit-last:hover,
+.receipt .edit-cmd:hover, .tool-actions .edit-cmd:hover { background: var(--hover); color: var(--ink); }
+.receipt .edit-cmd, .tool-actions .edit-cmd { flex: none; padding: 1px 9px; border: 1px solid var(--hair);
+  border-radius: var(--radius-s); background: none; font: inherit; font-size: var(--text-s);
+  color: var(--soft); cursor: pointer; }
+.receipt.err .edit-cmd { margin: -2px 0 -2px auto; border-color: color-mix(in srgb, var(--ink) 16%, transparent);
+  color: var(--ink); }
+.receipt.err .edit-cmd + .again { margin-left: 6px; }
+@media (max-width: 760px) { .receipt.err { flex-wrap: wrap; } }
+.tool-actions { display: flex; gap: 8px; padding: 6px 10px 8px; border-top: 1px solid var(--hair); }
+.cmd-editor { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; padding: 10px 12px;
+  border: 1px solid var(--hair); border-radius: var(--radius-l); background: var(--side); }
+.step > .cmd-editor { margin: 0; border: 0; border-top: 1px solid var(--hair); border-radius: 0; }
+.cmd-diag { font-size: var(--text-s); color: var(--amber); }
+.cmd-input { width: 100%; box-sizing: border-box; resize: vertical; padding: 8px 10px;
+  border: 1px solid var(--hair); border-radius: var(--radius-s); background: var(--bg); color: var(--ink);
+  font-family: var(--mono); font-size: max(16px, var(--text-s)); line-height: 1.45; }
+.cmd-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .note.warn { color: var(--amber); white-space: pre-wrap; }
 .note .link { border: 0; background: none; padding: 0; font: inherit; color: var(--muted); cursor: pointer;
               text-decoration: underline; text-underline-offset: 2px; }

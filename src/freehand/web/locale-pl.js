@@ -1891,4 +1891,10 @@ export default {
   "Remove worktree?": "Usunąć drzewo robocze?",
   "Remove skill?": "Usunąć umiejętność?",
   "restored": "Przywrócono",
+  "Edit command": "Edytuj polecenie",
+  "Run & continue": "Uruchom i kontynuuj",
+  "Run only": "Tylko uruchom",
+  "Wait until the model finishes before editing a command.":
+    "Poczekaj, aż model zakończy, zanim zaczniesz edytować polecenie.",
+  "Enter a command to run.": "Wpisz polecenie do uruchomienia.",
 };

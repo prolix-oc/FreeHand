@@ -1646,4 +1646,9 @@ export default {
   "Remove worktree?": "移除工作樹？",
   "Remove skill?": "移除技能？",
   "restored": "已還原",
+  "Edit command": "編輯命令",
+  "Run & continue": "執行並繼續",
+  "Run only": "僅執行",
+  "Wait until the model finishes before editing a command.": "請等待模型完成後再編輯命令。",
+  "Enter a command to run.": "請輸入要執行的命令。",
 };

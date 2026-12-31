@@ -83,6 +83,7 @@ NON_RETRYABLE_CODES = {
     "quota_exceeded", "usage_limit_reached", "billing_hard_limit_reached", "invalid_api_key",
     "authentication_error", "permission_error", "invalid_request_error", "context_length_exceeded",
     "model_not_found", "content_policy_violation", "invalid_prompt", "reasoning_deadline_exceeded",
+    "tool_use_failed",
 }
 USAGE_LIMIT_CODE = "subscription_sharing_usage_limit_exceeded"
 
@@ -393,6 +394,94 @@ NO_RESULT = "[harness] this tool call has no result: the agent process stopped b
 UNPAIRED = re.compile(r"`tool_use` ids were found without `tool_result` blocks|No tool output found for function call|"
                       r"must be followed by tool messages responding to each|number of function response parts|"
                       r"not the same number of function calls and responses", re.I)
+
+
+_BASH_UNCLOSED_QUOTE = re.compile(r'''unexpected EOF while looking for matching [`'"]?(.)[`'"]?''')
+
+
+def _extract_command_from_raw(raw: str) -> str:
+    """Best-effort extraction of the bash command from a malformed or truncated JSON arguments string."""
+    text = str(raw or "").strip()
+    if not text:
+        return ""
+    try:
+        parsed = json.loads(text)
+        if isinstance(parsed, dict) and isinstance(parsed.get("command"), str):
+            return parsed["command"]
+    except ValueError:
+        pass
+    match = re.search(r'"command"\s*:\s*"', text)
+    if not match:
+        return text if not text.startswith("{") else ""
+    rest = text[match.end():]
+    out: list[str] = []
+    escaped = False
+    for ch in rest:
+        if escaped:
+            out.append({"n": "\n", "r": "\r", "t": "\t", '"': '"', "\\": "\\"}.get(ch, ch))
+            escaped = False
+        elif ch == "\\":
+            escaped = True
+        elif ch == '"':
+            break
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _diagnose_json_tool_error(name: str, raw: str, exc: json.JSONDecodeError) -> tuple[str, str]:
+    """Identify why tool-call JSON failed to parse so both the model and the user see the exact flaw."""
+    msg = exc.msg or str(exc)
+    if "Unterminated string" in msg:
+        diag = "missing closing quote in tool arguments"
+    elif exc.pos >= len(raw.rstrip()):
+        diag = "truncated tool arguments (incomplete JSON)"
+    elif "escape" in msg.lower():
+        diag = "invalid backslash escape in tool arguments"
+    else:
+        diag = msg
+    snippet = raw.strip().replace("\n", "\\n")
+    if len(snippet) > 220:
+        snippet = snippet[:217] + "..."
+    detail = f"{name}: arguments are not valid JSON ({diag}: {exc})."
+    if snippet:
+        detail += f" Raw fragment: {snippet}"
+    return diag, detail
+
+
+def _diagnose_bash_syntax_error(output: str) -> str:
+    """Return a concise diagnosis when bash exited with a shell syntax error such as an unclosed quote."""
+    if not output:
+        return ""
+    match = _BASH_UNCLOSED_QUOTE.search(output)
+    if match:
+        return f"missing closing quote ({match.group(1)}) in bash command"
+    if "syntax error: unexpected end of file" in output:
+        return "incomplete bash command (unexpected end of file)"
+    if "syntax error near unexpected token" in output:
+        return "bash syntax error near unexpected token"
+    return ""
+
+
+def _extract_failed_generation(body: str) -> str:
+    """Pull an attempted command out of a provider tool_use_failed error payload when present."""
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    err = data.get("error") if isinstance(data.get("error"), dict) else data
+    gen = err.get("failed_generation") if isinstance(err, dict) else None
+    if not isinstance(gen, str) or not gen.strip():
+        return ""
+    return _extract_command_from_raw(gen) or gen.strip()[:1000]
+
+
+def _with_diagnosis(text: str, diagnosis: str) -> str:
+    if not diagnosis or "[diagnosis:" in text:
+        return text
+    return f"{text.rstrip()}\n[diagnosis: {diagnosis} — fix the syntax before retrying]"
 
 
 def invalid_arguments(name: str | None, args: Any) -> str | None:
@@ -2059,6 +2148,232 @@ class Agent:
     def can_resume(self, turn: int) -> bool:
         return bool(self.items) and self.meta.get("status") == "error" and self.meta["turn"] == turn
 
+    def _find_tool_call(self, call_id: str | None) -> tuple[int, str, dict[str, Any]] | None:
+        """Find a bash tool call in self.items (by call_id or latest bash call) across all provider formats."""
+        pname = self.provider.name
+        for idx in range(len(self.items) - 1, -1, -1):
+            it = self.items[idx]
+            if not isinstance(it, dict):
+                continue
+            if pname == _providers.RESPONSES and it.get("type") == "function_call" and it.get("name") == "bash":
+                cid = str(it.get("call_id") or "")
+                if call_id is None or cid == call_id:
+                    return idx, cid, it
+            elif pname == _providers.CHAT and it.get("role") == "assistant" and it.get("tool_calls"):
+                for tc in reversed(it.get("tool_calls") or []):
+                    fn = tc.get("function") or {}
+                    if fn.get("name") == "bash":
+                        cid = str(tc.get("id") or "")
+                        if call_id is None or cid == call_id:
+                            return idx, cid, tc
+            elif (pname == _providers.ANTHROPIC and it.get("role") == "assistant"
+                  and isinstance(it.get("content"), list)):
+                for blk in reversed(it["content"]):
+                    if isinstance(blk, dict) and blk.get("type") == "tool_use" and blk.get("name") == "bash":
+                        cid = str(blk.get("id") or "")
+                        if call_id is None or cid == call_id:
+                            return idx, cid, blk
+            elif pname == _providers.GEMINI and it.get("role") == "model" and isinstance(it.get("parts"), list):
+                for part in reversed(it["parts"]):
+                    fc = part.get("functionCall") if isinstance(part, dict) else None
+                    if isinstance(fc, dict) and fc.get("name") == "bash":
+                        cid = str(fc.get("id") or fc.get("name") or "")
+                        if call_id is None or cid == call_id:
+                            return idx, cid, fc
+        return None
+
+    def _replace_tool_result(self, call_id: str, new_result: str, call_idx: int) -> bool:
+        """Replace the tool_result paired with *call_id* (or right after *call_idx* for Gemini)."""
+        pname = self.provider.name
+        for idx in range(len(self.items) - 1, call_idx, -1):
+            it = self.items[idx]
+            if not isinstance(it, dict):
+                continue
+            if pname == _providers.RESPONSES and it.get("type") == "function_call_output":
+                if str(it.get("call_id") or "") == call_id:
+                    it["output"] = new_result
+                    return True
+            elif pname == _providers.CHAT and it.get("role") == "tool":
+                if str(it.get("tool_call_id") or "") == call_id:
+                    it["content"] = new_result
+                    return True
+            elif pname == _providers.ANTHROPIC and it.get("role") == "user" and isinstance(it.get("content"), list):
+                for blk in it["content"]:
+                    if (isinstance(blk, dict) and blk.get("type") == "tool_result"
+                            and str(blk.get("tool_use_id") or "") == call_id):
+                        blk["content"] = new_result
+                        return True
+            elif pname == _providers.GEMINI and it.get("role") == "user" and isinstance(it.get("parts"), list):
+                for part in it["parts"]:
+                    fr = part.get("functionResponse") if isinstance(part, dict) else None
+                    if isinstance(fr, dict) and fr.get("name") == "bash":
+                        fr["response"] = {"output": new_result}
+                        return True
+        return False
+
+    def _get_tool_result_text(self, call_id: str, call_idx: int) -> str:
+        pname = self.provider.name
+        for idx in range(len(self.items) - 1, call_idx, -1):
+            it = self.items[idx]
+            if not isinstance(it, dict):
+                continue
+            if (pname == _providers.RESPONSES and it.get("type") == "function_call_output"
+                    and str(it.get("call_id") or "") == call_id):
+                return str(it.get("output") or "")
+            if pname == _providers.CHAT and it.get("role") == "tool" and str(it.get("tool_call_id") or "") == call_id:
+                return str(it.get("content") or "")
+            if pname == _providers.ANTHROPIC and it.get("role") == "user" and isinstance(it.get("content"), list):
+                for blk in it["content"]:
+                    if (isinstance(blk, dict) and blk.get("type") == "tool_result"
+                            and str(blk.get("tool_use_id") or "") == call_id):
+                        return str(blk.get("content") or "")
+            if pname == _providers.GEMINI and it.get("role") == "user" and isinstance(it.get("parts"), list):
+                for part in it["parts"]:
+                    fr = part.get("functionResponse") if isinstance(part, dict) else None
+                    if isinstance(fr, dict) and fr.get("name") == "bash":
+                        resp = fr.get("response") or {}
+                        return str(resp.get("output") if isinstance(resp, dict) else resp)
+        return ""
+
+    def _prepare_resume(self) -> None:
+        """Before resuming a failed turn, sanitize poisoned tool-call JSON and attach failure diagnostics."""
+        changed = False
+        pname = self.provider.name
+        for it in self.items:
+            if not isinstance(it, dict):
+                continue
+            if pname == _providers.RESPONSES and it.get("type") == "function_call":
+                safe = _providers._safe_arguments_json(it.get("arguments"))
+                if safe != it.get("arguments"):
+                    it["arguments"] = safe
+                    changed = True
+            elif pname == _providers.CHAT and it.get("role") == "assistant" and it.get("tool_calls"):
+                for tc in it["tool_calls"]:
+                    fn = tc.get("function")
+                    if isinstance(fn, dict):
+                        safe = _providers._safe_arguments_json(fn.get("arguments"))
+                        if safe != fn.get("arguments"):
+                            fn["arguments"] = safe
+                            changed = True
+        failed = self.meta.get("last_failed_command")
+        if isinstance(failed, dict) and failed.get("diagnosis"):
+            found = self._find_tool_call(failed.get("call_id"))
+            if found is not None:
+                idx, cid, _ = found
+                prev = self._get_tool_result_text(cid, idx)
+                updated = _with_diagnosis(prev, str(failed["diagnosis"]))
+                if updated != prev and self._replace_tool_result(cid, updated, idx):
+                    changed = True
+        if changed:
+            self.save_transcript()
+
+    def run_edited_command(self, command: str, call_id: str | None = None, *, resume: bool = True,
+                           clear_cancel: bool = True, on_cancel: Callable[[], None] | None = None,
+                           interactive: bool = True) -> tuple[str, str]:
+        """Replace a failed bash tool call with *command*, re-execute it in place, and optionally continue the turn."""
+        command = str(command or "").strip()
+        if not command:
+            raise ValueError("Enter a command to run.")
+        with self._session_lock():
+            started = False
+            try:
+                self.sync()
+                if clear_cancel:
+                    self.reset_cancel()
+                self._check_cancel()
+                self.load_transcript_if_edited(when="between turns")
+                found = self._find_tool_call(call_id)
+                pname = self.provider.name
+                new_args: dict[str, Any] = {"command": command}
+                if found is not None:
+                    call_idx, cid, target = found
+                    old_args: dict[str, Any] = {}
+                    if pname == _providers.RESPONSES:
+                        try:
+                            parsed = json.loads(target.get("arguments") or "{}")
+                            if isinstance(parsed, dict):
+                                old_args = parsed
+                        except ValueError:
+                            pass
+                    elif pname == _providers.CHAT:
+                        try:
+                            parsed = json.loads((target.get("function") or {}).get("arguments") or "{}")
+                            if isinstance(parsed, dict):
+                                old_args = parsed
+                        except ValueError:
+                            pass
+                    elif pname == _providers.ANTHROPIC and isinstance(target.get("input"), dict):
+                        old_args = target["input"]
+                    elif pname == _providers.GEMINI and isinstance(target.get("args"), dict):
+                        old_args = target["args"]
+                    for k in ("description", "timeout_s"):
+                        if k in old_args and old_args[k] is not None:
+                            new_args[k] = old_args[k]
+                    encoded = json.dumps(new_args, ensure_ascii=False)
+                    if pname == _providers.RESPONSES:
+                        target["arguments"] = encoded
+                    elif pname == _providers.CHAT:
+                        target.setdefault("function", {})["arguments"] = encoded
+                    elif pname == _providers.ANTHROPIC:
+                        target["input"] = dict(new_args)
+                    elif pname == _providers.GEMINI:
+                        target["args"] = dict(new_args)
+                else:
+                    # Provider rejected generation before a tool item existed: synthesize a valid pair.
+                    cid = call_id or f"edit_{int(time.time() * 1000)}"
+                    encoded = json.dumps(new_args, ensure_ascii=False)
+                    if pname == _providers.RESPONSES:
+                        self.items.append({"type": "function_call", "call_id": cid, "name": "bash",
+                                           "arguments": encoded})
+                    elif pname == _providers.CHAT:
+                        self.items.append({"role": "assistant", "content": "", "tool_calls": [
+                            {"id": cid, "type": "function", "function": {"name": "bash", "arguments": encoded}}]})
+                    elif pname == _providers.ANTHROPIC:
+                        self.items.append({"role": "assistant", "content": [
+                            {"type": "tool_use", "id": cid, "name": "bash", "input": dict(new_args)}]})
+                    elif pname == _providers.GEMINI:
+                        self.items.append({"role": "model", "parts": [
+                            {"functionCall": {"name": "bash", "args": dict(new_args)}}]})
+                    call_idx = len(self.items) - 1
+
+                self.meta["status"] = "running"
+                self.meta.pop("last_failed_command", None)
+                self.journal("turn_resume")
+                self.observe("turn_resume")
+                self.journal("tool_call", tool="bash", call_id=cid, args=json.dumps(new_args, ensure_ascii=False))
+                self.observe("tool_start", name="bash", call_id=cid, args=new_args, output=str(self.out_path(1)))
+                started = True
+                result = self.tool_bash(new_args, 1)
+                if not self._replace_tool_result(cid, result, call_idx):
+                    self.items.append(self.provider.tool_result(cid, result))
+                self.save_transcript()
+                self.save_meta()
+                self.observe("tool_end", name="bash", call_id=cid, args=new_args, result=result)
+                diag = _diagnose_bash_syntax_error(result)
+                if diag:
+                    self.meta["last_failed_command"] = {
+                        "call_id": cid, "tool": "bash", "command": command, "diagnosis": diag, "kind": "bash_syntax",
+                    }
+                if resume:
+                    status, summary = self.run_turn(interactive=interactive)
+                    if status == "done":
+                        status = "replied"
+                else:
+                    status, summary = "replied", ""
+            except (Cancelled, KeyboardInterrupt):
+                (on_cancel or self.interrupted)()
+                raise
+            except Exception as exc:
+                if not started:
+                    raise
+                status, summary = "error", f"The turn failed unexpectedly ({type(exc).__name__})."
+            self.meta["status"] = "idle" if status in ("replied", "done") else status
+            self.meta["finish_summary"] = None if status in ("replied", "done") else summary
+            if status == "error":
+                self.journal("turn_end", status=status, summary=summary)
+            self.save_meta()
+            return status, summary
+
     def submit(self, text: str | Resume, images: list[dict[str, Any]] | None = None, clear_cancel: bool = True,
                on_cancel: Callable[[], None] | None = None, *, interactive: bool = True) -> tuple[str, str]:
         """Submit a new message or resume a failed call. Returns (status, summary or reply text).
@@ -2078,6 +2393,7 @@ class Agent:
                 before = len(self.items)
                 self.flush_notes()
                 if isinstance(text, Resume):
+                    self._prepare_resume()
                     self.journal("turn_resume")
                     self.observe("turn_resume")
                 else:
@@ -2144,6 +2460,9 @@ class Agent:
         empty_replies = 0
         progress = _progress.Reminder() if self.cfg.get("progress_updates") is True else None
         rollback: tuple[list[dict[str, Any]], bool] | None = None
+        last_malformed_sig: tuple[str, str] | None = None
+        malformed_streak = 0
+        last_diag = ""
         while True:
             m = self.meta
             if m["turn"] - start_turn >= int(self.cfg.get("max_turns") or 10**9):
@@ -2268,6 +2587,13 @@ class Agent:
                         r"exceeded the model's context size",
                         exc.body, re.I):
                     return self._context_full()
+                if exc.code == "tool_use_failed" or "failed_generation" in exc.body:
+                    self.meta["last_failed_command"] = {
+                        "call_id": None, "tool": "bash",
+                        "command": _extract_failed_generation(exc.body),
+                        "diagnosis": "The model emitted a malformed tool call that the API rejected.",
+                        "kind": "tool_use_failed",
+                    }
                 return "error", self.failure_text(exc)
             except _auth.NeedLogin as exc:
                 return "error", f"{exc}"
@@ -2349,39 +2675,81 @@ class Agent:
             for k, call in enumerate(calls, 1):
                 self._check_cancel()
                 name = call.get("name")
+                call_id = call.get("call_id")
+                raw_args = call.get("arguments") or "{}"
+                malformed_json = False
                 try:
-                    args = json.loads(call.get("arguments") or "{}")
+                    args = json.loads(raw_args)
                 except json.JSONDecodeError as exc:
-                    args, result = {}, f"{name}: arguments are not valid JSON ({exc})"
+                    malformed_json = True
+                    diag, result = _diagnose_json_tool_error(str(name), raw_args, exc)
+                    extracted = _extract_command_from_raw(raw_args) if name == "bash" else ""
+                    args = ({"command": extracted, "_raw": raw_args[:2000], "_malformed": True}
+                            if name == "bash" else {"_raw": raw_args[:2000], "_malformed": True})
+                    sig = (str(name), raw_args.strip())
+                    malformed_streak = (malformed_streak + 1) if sig == last_malformed_sig else 1
+                    last_malformed_sig, last_diag = sig, diag
+                    if name == "bash":
+                        m["last_failed_command"] = {
+                            "call_id": call_id, "tool": "bash", "command": extracted,
+                            "raw": raw_args[:4000], "diagnosis": diag, "kind": "malformed_json",
+                        }
                 else:
                     result = call.get("invalid") or invalid_arguments(name, args)
+                    if result is not None and name == "bash":
+                        m["last_failed_command"] = {
+                            "call_id": call_id, "tool": "bash",
+                            "command": str(args.get("command") or "") if isinstance(args, dict) else "",
+                            "diagnosis": str(result), "kind": "invalid_args",
+                        }
                 m["tool_calls"] += 1
-                self.journal("tool_call", tool=name, args=json.dumps(args, ensure_ascii=False))   # whole: replay and traces need it
+                self.journal("tool_call", tool=name, call_id=call_id,
+                             args=json.dumps(args, ensure_ascii=False))  # whole: replay and traces need it
                 # output: where a bash command's output is being written, for a display to show it as it comes
-                self.observe("tool_start", name=name, args=args,
+                self.observe("tool_start", name=name, call_id=call_id, args=args,
                              output=str(self.out_path(k)) if name == "bash" and result is None else None)
-                if result is None:
+                if result is not None:
+                    self.journal("tool_error", tool=name, call_id=call_id, error=str(result)[:3000])
+                else:
                     try:
                         if name == "bash":
                             result = self.tool_bash(args, k)
+                            diag = _diagnose_bash_syntax_error(result)
+                            if diag:
+                                cmd_text = str(args.get("command") or "")
+                                sig = ("bash", cmd_text.strip())
+                                malformed_streak = (malformed_streak + 1) if sig == last_malformed_sig else 1
+                                last_malformed_sig, last_diag = sig, diag
+                                m["last_failed_command"] = {
+                                    "call_id": call_id, "tool": "bash", "command": cmd_text,
+                                    "diagnosis": diag, "kind": "bash_syntax",
+                                }
+                            else:
+                                malformed_streak, last_malformed_sig = 0, None
+                                if "\n[exit 0," in result or result.startswith("[exit 0,"):
+                                    m.pop("last_failed_command", None)
                         elif name == "request_user_input" and self._user_input_enabled:
                             result = self.user_input(args, self._check_cancel)
                             self.journal("tool_result", tool=name, result=result)
+                            malformed_streak, last_malformed_sig = 0, None
                         elif interactive and self.subagents is not None and self.subagents.handles(name):
                             result = self.subagents(name, args, self._check_cancel)
                             self.journal("tool_result", tool=name, result=result)
+                            malformed_streak, last_malformed_sig = 0, None
                         else:
                             result = f"unknown tool {name}"
                     except Cancelled:
                         raise
                     except Exception as exc:  # noqa: BLE001  -- a tool error is the model's to see, not a crash
                         result = f"{name}: the tool call failed ({exc.__class__.__name__}: {exc})"
-                        self.journal("tool_error", tool=name, error=result[:3000])
-                self.items.append(self.provider.tool_result(call.get("call_id"), result))
+                        self.journal("tool_error", tool=name, call_id=call_id, error=result[:3000])
+                self.items.append(self.provider.tool_result(call_id, result))
                 if self.edited_pending:              # an earlier tool in this batch edited the transcript
                     self._edit_tail.append(self.items[-1])
                 self.save_mid_turn()                 # and the result, before the next step or a crash
-                self.observe("tool_end", name=name, args=args, result=result)
+                self.observe("tool_end", name=name, call_id=call_id, args=args, result=result)
+                if not malformed_json and name != "bash" and result is None:
+                    malformed_streak, last_malformed_sig = 0, None
             # The next disposable session imports the new tool output too. Keep this estimate out of billing.
             if calls and self.cfg.get("provider") == _providers.COPILOT:
                 self.context_est = m["last_context_tokens"] + _compaction.estimate(self.items[response_start:])
@@ -2398,8 +2766,14 @@ class Agent:
             self.save_transcript()
             self.save_meta()
             self.log(self.status_line()[10:] + f" | {len(calls)} tool calls | {len(self.items)} items")
+            # Stop a lesser model from looping indefinitely on the exact same malformed command.
+            if malformed_streak >= 2:
+                reason = last_diag or "malformed command"
+                return "error", (f"Stopped after repeating a malformed command ({reason}). "
+                                 "Edit the command or try again.")
             # A reply cut off by the output limit is not the model's decision to stop: it gets another call.
             if not calls and resp.get("status") != "incomplete":
+                m.pop("last_failed_command", None)
                 return ("replied" if interactive else "done"), reply
 
 

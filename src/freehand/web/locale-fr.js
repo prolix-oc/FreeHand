@@ -1941,4 +1941,10 @@ export default {
   "Remove worktree?": "Supprimer l’arbre de travail ?",
   "Remove skill?": "Supprimer la compétence ?",
   "restored": "Restauration effectuée",
+  "Edit command": "Modifier la commande",
+  "Run & continue": "Exécuter et continuer",
+  "Run only": "Exécuter uniquement",
+  "Wait until the model finishes before editing a command.":
+    "Attendez la fin de la réponse du modèle avant de modifier une commande.",
+  "Enter a command to run.": "Saisissez une commande à exécuter.",
 };

@@ -263,13 +263,16 @@ def history(d: Path, records: list[dict[str, Any]] | None = None, first: int = 0
             r = e.get("result") or {}
             args = e["args"] if "_truncated" not in e["args"] else {"command": e["args"]["_truncated"]}
             entry = {"type": "tool", "name": k, "args": args, "done": bool(r), "ok": True, "status": "",
-                     "at": r.get("ts")}
+                     "at": r.get("ts"), **({"call_id": e.get("call_id")} if e.get("call_id") else {})}
             if k == "bash" and r:
-                took = f"{float(r.get('duration_s') or 0):.1f}s"
-                ok = r.get("exit_code") == 0 and not r.get("killed")
-                entry.update(output=clip(export.bash_output(e).rstrip("\n")), ok=ok,
-                             status=(f"killed after {took}" if r.get("killed") else took if ok
-                                     else f"exit {r.get('exit_code')} · {took}"))
+                if r.get("kind") == "tool_error" or ("error" in r and "exit_code" not in r):
+                    entry.update(output=clip(str(r.get("error") or "")), ok=False, status="not run")
+                else:
+                    took = f"{float(r.get('duration_s') or 0):.1f}s"
+                    ok = r.get("exit_code") == 0 and not r.get("killed")
+                    entry.update(output=clip(export.bash_output(e).rstrip("\n")), ok=ok,
+                                 status=(f"killed after {took}" if r.get("killed") else took if ok
+                                         else f"exit {r.get('exit_code')} · {took}"))
             elif k == "request_user_input" and r:
                 entry["status"], entry["output"] = questions.receipt(r["result"])
                 entry["answers"] = questions.answered(r["result"])
@@ -648,6 +651,7 @@ class Controller:
                 "compaction": cfg.get("compaction"), "progress_updates": cfg.get("progress_updates") is True,
                 "request_user_input": cfg.get("request_user_input", True) is True,
                 "next_question": cfg.get("next_question") is True, "suggestion_turn": self.suggestion_turn,
+                "failed_command": None if self.busy else m.get("last_failed_command"),
                 "provider": cfg.get("provider") or "openai-responses", "models_scope": ui.models_scope(cfg),
                 # which saved connection it runs on: the picker keeps recent and favorite models per connection
                 "connection": cfg.get("connection_id") or "current",
@@ -851,6 +855,7 @@ class Controller:
         elif kind == "tool_start":
             sub_counts = self.subagents_host.counts(self.dir.name) if self.subagents_host is not None else None
             self.emit({"type": "tool_start", "name": data["name"], "args": data["args"],
+                       **({"call_id": data["call_id"]} if data.get("call_id") else {}),
                        "usage": self._usage_summary(sub_counts)})
             if data["name"] == "bash":
                 self.follow_output()
@@ -992,6 +997,90 @@ class Controller:
         self.worker = threading.Thread(target=self.work, args=(text, images or []), name="freehand-turn", daemon=True)
         self.worker.start()
         return "started"
+
+    def edit_command(self, command: str, call_id: str | None = None, resume: bool = True) -> str:
+        """Edit a failed bash command in place, execute it, and optionally resume the turn without rewinding."""
+        command = str(command or "").strip()
+        if not command:
+            raise ControlError("Enter a command to run.")
+        with self.lock:
+            if self.busy:
+                raise ControlError("Wait for the current turn to finish before editing a command.")
+            if self.elsewhere:
+                raise ControlError("The model is working on this session in another Freehand window or terminal.")
+            if osutil.WINDOWS and not osutil.find_bash():
+                raise ControlError(f"Freehand needs Git Bash: {osutil.NO_BASH}. Then restart Freehand and send again.")
+            if resume:
+                problem = session.credentials_problem(self.agent.cfg)
+                if problem:
+                    raise ControlError(problem)
+            self.invalidate_suggestion()
+            self.agent.reset_cancel()
+            self.stopping = False
+            self.busy = True
+            self.asked_at = time.time()
+        self.worker = threading.Thread(
+            target=self._work_edit, args=(command, call_id, resume), name="freehand-edit-cmd", daemon=True,
+        )
+        self.worker.start()
+        return "started"
+
+    def _work_edit(self, command: str, call_id: str | None, resume: bool) -> None:
+        problem: str | None = None
+        try:
+            self._run_edit_turn(command, call_id, resume)
+        except Exception as exc:  # noqa: BLE001
+            problem = f"Could not run the edited command: {exc}"
+        finally:
+            self._finish_work(problem)
+
+    def _run_edit_turn(self, command: str, call_id: str | None, resume: bool) -> None:
+        snap: dict[str, Any] = {}
+        gate = self.snaps.checkpoint_async(
+            f"edit: {command[:80]}",
+            lambda commit: snap.__setitem__("commit", commit),
+            after=self._last_snap,
+        )
+        ready = self._last_snap = gate.done
+        self.agent.tools_gate = gate
+        t0 = time.time()
+        tools_before = self.agent.meta["tool_calls"]
+        status = ""
+        try:
+            status, summary = self.agent.run_edited_command(
+                command, call_id=call_id, resume=resume, clear_cancel=False,
+            )
+        except (Cancelled, KeyboardInterrupt):
+            with self.lock:
+                self._said = ""
+                self._live_blocks = []
+                self._live_tool_output = ""
+                self._pending_user = None
+            if ready.is_set() and self.agent.meta["tool_calls"] > tools_before:
+                self.report_changes(snap.get("commit"))
+            self._interrupted_event = {"type": "turn_end", "status": "interrupted", "summary": "",
+                                       "not_sent": [], "give_back": [], "returned_images": [], "kept": False}
+            return
+        except SessionBusy:
+            ready.wait()
+            self.elsewhere = True
+            self.emit({"type": "turn_end", "status": "error",
+                       "summary": "The model is working on this session in another Freehand window or terminal."})
+            return
+        except Exception as exc:  # noqa: BLE001
+            ready.wait()
+            self.report_changes(snap.get("commit"))
+            self.emit({"type": "turn_end", "status": "error", "summary": str(exc)})
+            return
+        finally:
+            self.agent.tools_gate = None
+            self.questions.finish_turn(status in ("replied", "done"))
+        ready.wait()
+        self.report_changes(snap.get("commit"))
+        elapsed_s = round(time.time() - t0, 1)
+        self.emit({"type": "turn_end", "status": status, "turn": self.agent.meta["turn"],
+                   "summary": summary if status != "replied" else "",
+                   "elapsed_s": elapsed_s, "snapshot_warning": self.snaps.disabled if gate.expired else None})
 
     def forget_waiting(self, text: str, mode: str, latest: bool = False) -> dict[str, Any] | None:
         """Delivery and withdrawal must not consume an identical message queued in the other mode."""

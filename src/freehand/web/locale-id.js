@@ -1891,4 +1891,9 @@ export default {
   "Remove worktree?": "Hapus pohon kerja?",
   "Remove skill?": "Hapus keterampilan?",
   "restored": "Dipulihkan",
+  "Edit command": "Edit perintah",
+  "Run & continue": "Jalankan & lanjutkan",
+  "Run only": "Jalankan saja",
+  "Wait until the model finishes before editing a command.": "Tunggu hingga model selesai sebelum mengedit perintah.",
+  "Enter a command to run.": "Masukkan perintah untuk dijalankan.",
 };

@@ -1702,4 +1702,9 @@ export default {
   "Remove worktree?": "ワークツリーを削除しますか？",
   "Remove skill?": "スキルを削除しますか？",
   "restored": "復元しました",
+  "Edit command": "コマンドを編集",
+  "Run & continue": "実行して続行",
+  "Run only": "実行のみ",
+  "Wait until the model finishes before editing a command.": "コマンドを編集する前にモデルの処理が終わるまでお待ちください。",
+  "Enter a command to run.": "実行するコマンドを入力してください。",
 };

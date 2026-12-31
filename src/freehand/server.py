@@ -1768,6 +1768,14 @@ class Handler(BaseHTTPRequestHandler):
                 if type(turn) is not int:
                     raise ApiError(400, "Choose a failed request to retry.")
                 return {"result": c.send(Resume(turn))}
+            if action == "edit-command":
+                command = str(data.get("command") or "").strip()
+                if not command:
+                    raise ApiError(400, "Enter a command to run.")
+                raw_cid = data.get("call_id")
+                call_id = str(raw_cid) if isinstance(raw_cid, str) and raw_cid else None
+                resume = data.get("resume", True) is not False
+                return {"result": c.edit_command(command, call_id=call_id, resume=resume)}
             if action == "message":
                 images = []
                 for img in (data.get("images") or [])[:IMAGES_MAX]:

@@ -1085,7 +1085,7 @@ function liveLabel() {
   return view.phase;
 }
 
-function addTool(name, args) {
+function addTool(name, args, callId = null) {
   if (window.freehandSubagents?.isTool(name)) return window.freehandSubagents.buildTool(name, args);
   const box = step("tool", "running");
   const run = box.parentNode;
@@ -1095,6 +1095,7 @@ function addTool(name, args) {
   }
   const summary = el("summary");
   const description = name === "bash" ? toolDescription(args) : "";
+  const bashText = name === "bash" ? String(args?.command || args?._raw || "") : "";
   const asked = name === "request_user_input";
   // Waiting by ID carries no new questions. Use the original titles here and in a later skip.
   if (asked && args?.request_id && view.asks.has(args.request_id)) {
@@ -1102,7 +1103,7 @@ function addTool(name, args) {
   }
   const cmd = el("span", description || asked ? "cmd description" : "cmd");
   if (description) cmd.textContent = description;
-  else if (name === "bash") cmd.append(icon("prompt"), String(args.command ?? ""));
+  else if (name === "bash") cmd.append(icon("prompt"), bashText);
   else if (asked) {
     // The questions are sentences, not a command: the line says how many, and they are listed below it.
     const count = Array.isArray(args?.questions) ? args.questions.length : 0;
@@ -1134,7 +1135,8 @@ function addTool(name, args) {
   output.setAttribute("aria-label", "Command output");
   box.append(output);
   box.open = !description && !asked;       // the questions wait above the composer, not in this line
-  const tool = { box, output, status, args, asked, command: String(args.command ?? name), started: Date.now(),
+  const tool = { box, output, status, args, asked, name, callId,
+    command: name === "bash" ? bashText : String(args.command ?? name), started: Date.now(),
     at: view.clock, live: "" };
   return tool;
 }
@@ -1158,6 +1160,24 @@ function endTool(tool, data) {
   tool.status.textContent = data.status || "";
   tool.output.textContent = data.output || (data.done === false ? "" : "(no output)");
   tool.box.open = data.ok === false;
+  if (tool.name === "bash" && data.ok === false && !stopped && !tool.box.classList.contains("shell")) {
+    let actions = tool.box.querySelector(":scope > .tool-actions");
+    if (!actions) {
+      actions = el("div", "tool-actions");
+      const edit = el("button", "edit-cmd", "Edit command");
+      edit.type = "button";
+      edit.title = "Edit this failed command and re-run it without rewinding";
+      edit.addEventListener("click", () => {
+        openCommandEditor(tool.box, {
+          command: tool.command,
+          callId: tool.callId || null,
+          diagnosis: tool.args?._malformed ? "Malformed tool arguments" : "",
+        });
+      });
+      actions.append(edit);
+      tool.box.append(actions);
+    }
+  }
 }
 
 // What the person answered is theirs to read back, not a step of the model's work: one bubble on their side, as
@@ -2369,7 +2389,7 @@ function showEvent(ev) {
       }
       view.callNodes = new Set();
       closeBlocks();
-      view.tool = addTool(ev.name, ev.args);
+      view.tool = addTool(ev.name, ev.args, ev.call_id || null);
       working("Thinking");
       // The model edits its context with a command like any other, and the edit is only known once the command
       // has ended. A command that names the transcript is the best sign of one under way; if it was only a look,
@@ -2403,7 +2423,7 @@ function showEvent(ev) {
       closeBlocks();
       view.phase = "Thinking";
       {
-        const tool = addTool(ev.name, ev.args);
+        const tool = addTool(ev.name, ev.args, ev.call_id || null);
         noteAsked(tool, ev);
         const reply = askedReply(tool, ev);
         if (reply) settleAsked(tool, reply, ev.asked_at ? ev.asked_at * 1000 : 0);
@@ -2549,6 +2569,14 @@ function showEvent(ev) {
           receipt.append(mark, withLinks(el("span", ev.summary ? "said" : "said builtin"), text));
         } else withLinks(receipt, text);
         if (ev.status === "error" && Number.isSafeInteger(ev.turn)) {
+          const failedCmd = view.state?.failed_command;
+          if (failedCmd && failedCmd.tool === "bash") {
+            const edit = el("button", "edit-cmd", "Edit command");
+            edit.type = "button";
+            edit.title = "Fix the failed command and continue without rewinding";
+            edit.addEventListener("click", () => openCommandEditor(receipt, failedCmd));
+            receipt.append(edit);
+          }
           const again = el("button", "again", "Try again");
           again.type = "button";
           again.title = "Continue from the last saved step";
@@ -2646,7 +2674,7 @@ function replay(history, busy, root) {
   try {
     for (const ev of running ? history.slice(0, -1) : history) show(ev);
     closeBlocks();
-    if (running) view.tool = addTool(last.name, last.args);
+    if (running) view.tool = addTool(last.name, last.args, last.call_id || null);
     if (!busy) { endGroup(); foldTurn(); }
   } finally {
     view.replaying = false;
@@ -7939,6 +7967,69 @@ function putBack(id, recovery) {
       refreshChanged();
     } catch (error) { toast(error.message); }
   };
+}
+
+function openCommandEditor(host, info = {}) {
+  if (!view.session) return;
+  if (atWork(view.state)) {
+    toast("Wait until the model finishes before editing a command.");
+    return;
+  }
+  const existing = host.classList?.contains("receipt")
+    ? (host.nextElementSibling?.classList.contains("cmd-editor") ? host.nextElementSibling : null)
+    : host.querySelector(":scope > .cmd-editor");
+  if (existing) {
+    existing.remove();
+    return;
+  }
+  const box = el("div", "cmd-editor");
+  if (info.diagnosis) {
+    box.append(el("div", "cmd-diag", String(info.diagnosis)));
+  }
+  const area = el("textarea", "cmd-input");
+  area.rows = Math.min(8, Math.max(2, String(info.command || "").split("\n").length + 1));
+  area.spellcheck = false;
+  area.setAttribute("aria-label", "Edit bash command");
+  area.value = String(info.command || "");
+  const actions = el("div", "cmd-actions");
+  const runContinue = el("button", "btn primary", "Run & continue");
+  runContinue.type = "button";
+  const runOnly = el("button", "btn", "Run only");
+  runOnly.type = "button";
+  const cancel = el("button", "btn", "Cancel");
+  cancel.type = "button";
+  const submit = async (resume) => {
+    const command = area.value.trim();
+    if (!command) {
+      toast("Enter a command to run.");
+      area.focus();
+      return;
+    }
+    runContinue.disabled = runOnly.disabled = cancel.disabled = area.disabled = true;
+    try {
+      await api(at("edit-command"), {
+        command,
+        call_id: info.callId || info.call_id || null,
+        resume,
+      });
+      box.remove();
+    } catch (err) {
+      runContinue.disabled = runOnly.disabled = cancel.disabled = area.disabled = false;
+      notice(err.message);
+    }
+  };
+  runContinue.addEventListener("click", () => { void submit(true); });
+  runOnly.addEventListener("click", () => { void submit(false); });
+  cancel.addEventListener("click", () => box.remove());
+  area.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") { event.stopPropagation(); box.remove(); }
+    else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void submit(true); }
+  });
+  actions.append(runContinue, runOnly, cancel);
+  box.append(area, actions);
+  if (host.classList?.contains("receipt")) host.after(box);
+  else host.append(box);
+  area.focus();
 }
 
 const tryAgain = guard(async (turn, button) => {

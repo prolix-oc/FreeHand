@@ -278,6 +278,24 @@ def _data_url(url: str) -> tuple[str, str] | None:
     return head, data
 
 
+def _safe_arguments_json(raw: Any) -> str:
+    """Ensure tool-call arguments sent back on the wire are always a valid JSON object string."""
+    if isinstance(raw, dict):
+        return json.dumps(raw, ensure_ascii=False)
+    if raw is None:
+        return "{}"
+    text = str(raw)
+    if not text.strip():
+        return "{}"
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return json.dumps({"_malformed_arguments": text}, ensure_ascii=False)
+    if isinstance(parsed, dict):
+        return text
+    return json.dumps({"_malformed_arguments": text}, ensure_ascii=False)
+
+
 def _text(parts: Any) -> str:
     if isinstance(parts, str):
         return parts
@@ -349,8 +367,14 @@ class Responses:
                 kept.append({k: it[k] for k in ("type", "id", "call_id", "name", "arguments") if k in it})
             else:
                 kept.append(it)
-        calls = [{"call_id": it.get("call_id"), "name": it.get("name"), "arguments": it.get("arguments") or "{}"}
-                 for it in resp.get("output") or [] if it.get("type") == "function_call"]
+        incomplete = resp.get("status") == "incomplete"
+        calls = []
+        for it in resp.get("output") or []:
+            if it.get("type") == "function_call":
+                call = {"call_id": it.get("call_id"), "name": it.get("name"), "arguments": it.get("arguments") or "{}"}
+                if incomplete:
+                    call["invalid"] = "the response was cut off before this call was complete; it was not run"
+                calls.append(call)
         return kept, calls, text
 
     def open_calls(self, items: list[dict[str, Any]]) -> list[str]:
@@ -415,9 +439,16 @@ class Responses:
         cfg = agent.cfg
         effort = cfg.get("reasoning_effort") or "medium"
         persistent = effort == "persistent"
-        items = [{k: v for k, v in it.items() if k != "id"} if it.get("type") in self.UNSENT_ID and "id" in it else it
-                 for it in self.sendable(imagefiles.outgoing(agent, self.name))
-                 if persistent or it.get("type") not in self.TIMING]
+        items = []
+        for it in self.sendable(imagefiles.outgoing(agent, self.name)):
+            if not persistent and it.get("type") in self.TIMING:
+                continue
+            item = {k: v for k, v in it.items() if k != "id"} if it.get("type") in self.UNSENT_ID and "id" in it else it
+            if item.get("type") == "function_call":
+                safe = _safe_arguments_json(item.get("arguments"))
+                if safe != item.get("arguments"):
+                    item = {**item, "arguments": safe}
+            items.append(item)
         body: dict[str, Any] = {
             "model": deployment(cfg["model"], cfg.get("accounts")), "instructions": agent.prompt, "input": items, "tools": agent.tools,
             "parallel_tool_calls": bool(cfg.get("parallel_tool_calls", True)),
@@ -1142,8 +1173,14 @@ class Chat:
         if not keep_reasoning:
             for k in ("reasoning_content", "reasoning", "reasoning_details"):
                 msg.pop(k, None)
-        calls = [{"call_id": c.get("id"), "name": (c.get("function") or {}).get("name"),
-                  "arguments": (c.get("function") or {}).get("arguments") or "{}"} for c in msg.get("tool_calls") or []]
+        incomplete = resp.get("status") == "incomplete"
+        calls = []
+        for c in msg.get("tool_calls") or []:
+            call = {"call_id": c.get("id"), "name": (c.get("function") or {}).get("name"),
+                    "arguments": (c.get("function") or {}).get("arguments") or "{}"}
+            if incomplete:
+                call["invalid"] = "the response was cut off before this call was complete; it was not run"
+            calls.append(call)
         return [msg], calls, _text(msg.get("content"))
 
     def open_calls(self, items: list[dict[str, Any]]) -> list[str]:
@@ -1239,8 +1276,18 @@ class Chat:
                     m["content"] = ""       # several OpenAI-compatible gateways reject null assistant content
                 if send_reasoning and fill_empty and m.get("tool_calls") and "reasoning_content" not in m:
                     m["reasoning_content"] = str(m.get("reasoning") or "")
-                if mistral and m.get("tool_calls"):
-                    m["tool_calls"] = [{**tc, "id": _mistral_id(tc.get("id"), id_map)} for tc in m["tool_calls"]]
+                if m.get("tool_calls"):
+                    sanitized = []
+                    for tc in m["tool_calls"]:
+                        fn = tc.get("function")
+                        if isinstance(fn, dict):
+                            safe_args = _safe_arguments_json(fn.get("arguments"))
+                            if safe_args != fn.get("arguments"):
+                                tc = {**tc, "function": {**fn, "arguments": safe_args}}
+                        if mistral:
+                            tc = {**tc, "id": _mistral_id(tc.get("id"), id_map)}
+                        sanitized.append(tc)
+                    m["tool_calls"] = sanitized
                 messages.append(m)
             elif role == "tool" and mistral:
                 messages.append({**it, "tool_call_id": _mistral_id(it.get("tool_call_id"), id_map)})
@@ -2573,7 +2620,8 @@ def responses_to_chat(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
             continue
         if t == "function_call":
             call = {"id": it.get("call_id"), "type": "function",
-                    "function": {"name": it.get("name") or "", "arguments": it.get("arguments") or "{}"}}
+                    "function": {"name": it.get("name") or "",
+                                 "arguments": _safe_arguments_json(it.get("arguments"))}}
             if out and out[-1].get("role") == "assistant":
                 out[-1].setdefault("tool_calls", []).append(call)
             else:
@@ -2615,7 +2663,7 @@ def chat_to_responses(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
             for tc in it.get("tool_calls") or []:
                 fn = tc.get("function") or {}
                 out.append({"type": "function_call", "call_id": tc.get("id"), "name": fn.get("name"),
-                            "arguments": fn.get("arguments") or "{}"})
+                            "arguments": _safe_arguments_json(fn.get("arguments"))})
         elif role == "tool":
             out.append({"type": "function_call_output", "call_id": it.get("tool_call_id"),
                         "output": c if isinstance(c, str) else _plain(c)})

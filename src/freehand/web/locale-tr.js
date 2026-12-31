@@ -1876,4 +1876,10 @@ export default {
   "Remove worktree?": "Çalışma ağacı kaldırılsın mı?",
   "Remove skill?": "Beceri kaldırılsın mı?",
   "restored": "Geri yüklendi",
+  "Edit command": "Komutu düzenle",
+  "Run & continue": "Çalıştır ve devam et",
+  "Run only": "Yalnızca çalıştır",
+  "Wait until the model finishes before editing a command.":
+    "Bir komutu düzenlemeden önce modelin bitirmesini bekleyin.",
+  "Enter a command to run.": "Çalıştırmak için bir komut girin.",
 };

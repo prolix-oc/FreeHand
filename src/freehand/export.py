@@ -192,8 +192,9 @@ def _timeline(d: Path, events: Iterable[dict[str, Any]]) -> Iterator[dict[str, A
                 yield {"kind": "finish", "summary": str(args.get("summary", "")), "partial": bool(args.get("_partial")),
                        "ts": ev.get("ts")}
             else:
-                pending = {"kind": str(ev.get("tool")), "args": args, "result": None, "called": ev.get("ts")}
-        elif kind == "tool_result":
+                pending = {"kind": str(ev.get("tool")), "args": args, "result": None, "called": ev.get("ts"),
+                           **({"call_id": ev.get("call_id")} if ev.get("call_id") else {})}
+        elif kind in ("tool_result", "tool_error"):
             if pending and pending["kind"] == ev.get("tool"):
                 pending["result"] = ev
                 yield pending
@@ -229,6 +230,8 @@ def _timeline(d: Path, events: Iterable[dict[str, Any]]) -> Iterator[dict[str, A
 def bash_output(entry: dict[str, Any]) -> str:
     """The command's full output from its output file, without the "$ command" line the file starts with."""
     result = entry.get("result") or {}
+    if "error" in result and not result.get("output"):
+        return str(result.get("error") or "")
     try:
         text = Path(str(result.get("output"))).read_text(encoding="utf-8", errors="replace")
     except (OSError, ValueError):

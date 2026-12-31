@@ -1706,4 +1706,9 @@ export default {
   "Remove worktree?": "작업 트리를 삭제할까요?",
   "Remove skill?": "스킬을 삭제할까요?",
   "restored": "복원됨",
+  "Edit command": "명령 편집",
+  "Run & continue": "실행 후 계속",
+  "Run only": "실행만",
+  "Wait until the model finishes before editing a command.": "명령을 편집하기 전에 모델이 완료될 때까지 기다려 주세요.",
+  "Enter a command to run.": "실행할 명령을 입력하세요.",
 };

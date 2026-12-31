@@ -48,7 +48,7 @@ from rich.text import Text
 from freehand import (__version__, attachments, brand, cli, connections, export, hooks, inputs, meter, prompts,
                       questions, session, style, term_images, tui, updates, usercommands)
 from freehand.runtime import auth, osutil, providers
-from freehand.runtime.agent import (PRICING, Agent, Cancelled, SessionBusy, base_model, catalog_pricing,
+from freehand.runtime.agent import (PRICING, Agent, Cancelled, Resume, SessionBusy, base_model, catalog_pricing,
                                     image_part, plan_signs)
 from freehand.snapshots import SnapshotConflict, SnapshotError, Snapshots, warm_async
 from freehand.terminal_theme import TerminalTheme
@@ -61,6 +61,7 @@ COMMAND_GROUPS = [
         "/undo": "put the files back as they were before your last message",
         "/copy": "copy the model's last reply (/copy 2: the one before it; /copy code: a code block in it)",
         "/fork": "copy this conversation into a new session and go on there (also /branch)",
+        "/retry": "retry the last failed step with failure diagnostics",
         "/context": "open the model's editable transcript in $EDITOR",
         "/thinking": "show the model's reasoning summaries (full) or leave them out",
         "/export": "save this session as a web page (or Markdown: /export notes.md)",
@@ -2918,6 +2919,12 @@ class Interactive:
                      "dim")
         elif cmd == "/fork":
             self.fork()
+        elif cmd == "/retry":
+            turn = self.agent.meta.get("turn")
+            if isinstance(turn, int) and self.agent.can_resume(turn):
+                self.turn(Resume(turn))
+            else:
+                self.say("There is no failed step to retry.", "dim")
         elif cmd == "/status":
             self.status()
         elif cmd == "/context":

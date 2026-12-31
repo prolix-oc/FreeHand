@@ -1889,4 +1889,10 @@ export default {
   "Remove worktree?": "Видалити робоче дерево?",
   "Remove skill?": "Видалити навичку?",
   "restored": "Відновлено",
+  "Edit command": "Редагувати команду",
+  "Run & continue": "Виконати і продовжити",
+  "Run only": "Лише виконати",
+  "Wait until the model finishes before editing a command.":
+    "Зачекайте, доки модель завершить роботу, перш ніж редагувати команду.",
+  "Enter a command to run.": "Введіть команду для виконання.",
 };

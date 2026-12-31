@@ -1627,6 +1627,11 @@
     "Remove worktree?": "移除工作树？",
     "Remove skill?": "移除技能？",
     "restored": "已恢复",
+    "Edit command": "编辑命令",
+    "Run & continue": "运行并继续",
+    "Run only": "仅运行",
+    "Wait until the model finishes before editing a command.": "请等待模型完成后再编辑命令。",
+    "Enter a command to run.": "请输入要运行的命令。",
   };
 
   // Match preformatted UI labels only. New dynamic labels should use tr(key, ...values) directly.
