@@ -263,18 +263,19 @@ async function testSubagentsMobileNavigation() {
       view.drawer = null;
       events.push({ type: "closeDrawer" });
     },
-    openSession: async (id) => {
-      events.push({ type: "openSession:start", id, nav: appEl.classList.contains("nav") });
+    __openSession: async (id) => {
+      events.push({ type: "session-open:start", id, nav: appEl.classList.contains("nav") });
       await new Promise((resolve) => { pendingOpenResolve = resolve; });
       view.session = id;
       view.drawer = null; // mirrors app.js openSession() calling closeDrawer() on switch
-      events.push({ type: "openSession:done", id });
+      events.push({ type: "session-open:done", id });
     },
     setTimeout, clearTimeout, setInterval, clearInterval,
     Date, Map, Set, Array, Object, String, Number, Boolean, Math, JSON,
   };
   ctx.window = ctx;
   vm.createContext(ctx);
+  vm.runInContext("function openSession(id) { return __openSession(id); }", ctx);
   vm.runInContext(fs.readFileSync(path.join(webDir, "subagents.js"), "utf8"), ctx);
 
   // 1. Mobile drawer tap: must NOT re-open full-screen drawer over the target session.
@@ -290,7 +291,7 @@ async function testSubagentsMobileNavigation() {
   childNode.click();
   // Mobile sidebar must dismiss BEFORE openSession() finishes loading.
   assert.equal(appEl.classList.contains("nav"), false, "mobile nav should close immediately on subagent tap");
-  assert.equal(events[1].type, "openSession:start");
+  assert.equal(events[1].type, "session-open:start");
   assert.equal(events[1].nav, false);
   pendingOpenResolve();
   await new Promise((r) => setTimeout(r, 20));

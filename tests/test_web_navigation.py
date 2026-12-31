@@ -44,7 +44,7 @@ def test_web_navigation_overlay_history_and_mobile_css_invariants():
 
     # History handling preserves search params, avoids duplicate hashchange pushes, and dismisses mobile overlays.
     assert 'const url = location.pathname + location.search;' in app_js
-    assert 'openSession(id, false, undefined, true)' in app_js
+    assert 'openSession(id, { fromHistory: true })' in app_js
     assert 'window.addEventListener("popstate"' in app_js
     assert 'freehandOverlay' in app_js
 
