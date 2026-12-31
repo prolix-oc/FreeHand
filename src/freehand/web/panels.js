@@ -388,22 +388,24 @@
     if (after.length) pop.append(actions(after, "branch-after"));
     draw();
     document.body.append(pop);
-    const box = branchChip.getBoundingClientRect();
-    const belowRoom = innerHeight - box.bottom - 16, aboveRoom = box.top - 16;
-    const below = belowRoom >= pop.offsetHeight || belowRoom >= aboveRoom;
-    const chrome = pop.offsetHeight - list.offsetHeight;
-    list.style.maxHeight = `${Math.max(0, Math.min(320, (below ? belowRoom : aboveRoom) - chrome))}px`;
     const place = () => {
-      const left = Math.min(Math.max(box.right - pop.offsetWidth, 8), innerWidth - pop.offsetWidth - 8);
+      const vp = viewportRect();
+      const box = branchChip.getBoundingClientRect();
+      const belowRoom = vp.bottom - box.bottom - 16, aboveRoom = box.top - vp.top - 16;
+      const below = belowRoom >= pop.offsetHeight || belowRoom >= aboveRoom;
+      const chrome = pop.offsetHeight - list.offsetHeight;
+      list.style.maxHeight = `${Math.max(0, Math.min(320, (below ? belowRoom : aboveRoom) - chrome))}px`;
+      const left = Math.min(Math.max(box.right - pop.offsetWidth, vp.left + 8), vp.right - pop.offsetWidth - 8);
       pop.style.left = `${left}px`;
-      pop.style.top = `${below ? box.bottom + 6 : Math.max(box.top - pop.offsetHeight - 6, 8)}px`;
+      pop.style.top = `${below ? box.bottom + 6 : Math.max(box.top - pop.offsetHeight - 6, vp.top + 8)}px`;
       growFrom(pop, box, left, below);
     };
     // Filtering keeps the popup attached to the chip, on the same side as the unfiltered list.
     search.addEventListener("input", () => { draw(); place(); });
     place();
-    search.focus({ preventScroll: true });
-    watchMenu(pop, branchChip);
+    pop.tabIndex = -1;
+    (isTouchDevice() ? pop : search).focus({ preventScroll: true });
+    watchMenu(pop, branchChip, place);
   }
   branchChip.addEventListener("click", () => {
     const s = summary;

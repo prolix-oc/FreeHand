@@ -1579,6 +1579,9 @@
           hero.append(el("div", "what", tr("No model is set up yet. Pick a service below to start.")));
         }
         nodes.push(hero);
+        if (!modelsView.adding && data.items.length) {
+          nodes.push(chatAssignmentCard());
+        }
         if (modelsView.adding) nodes.push(...adding());
         else {
           const add = button(tr("Add connection"), () => { modelsView.adding = "pick"; draw(); }, "quiet-btn");
@@ -1587,6 +1590,185 @@
           for (const p of data.items) nodes.push(...row(p, p.id === data.active));
         }
         body.replaceChildren(...nodes);
+      };
+      const discoveredByConn = new Map();
+      const chatAssignmentCard = () => {
+        const hasSession = Boolean(view.session && view.state);
+        const currentConnId = hasSession
+          ? (view.state.pending?.connection || view.state.connection || data.active)
+          : data.active;
+        const currentModelId = hasSession
+          ? (view.state.pending?.model || view.state.model || "")
+          : (current ? modelOf(current) : "");
+        const currentEffort = hasSession ? effortNow() : (current?.config?.reasoning_effort || "");
+        const wrap = el("div", "chat-model-card");
+        const top = el("div", "chat-model-head");
+        top.append(
+          el("b", "", hasSession ? tr("This conversation") : tr("Choose connection and model")),
+          el("span", "chat-model-sub", hasSession
+            ? (view.state.busy ? tr("Changes apply from your next turn.")
+              : tr("Assign a connection and model for this chat."))
+            : tr("Pick the default connection and model for new conversations.")),
+        );
+        const grid = el("div", "chat-model-grid");
+
+        const connField = el("label", "chat-model-field");
+        connField.append(el("span", "", tr("Connection")));
+        const connSel = el("select");
+        connSel.dataset.chatConnection = "1";
+        for (const item of data.items) {
+          const ready = item.credential?.ready || item.config.provider === "openai-chat";
+          const opt = el("option", "", ready ? item.name : `${item.name} (${tr("Needs sign-in")})`);
+          opt.value = item.id;
+          if (!ready && item.id !== currentConnId) opt.disabled = true;
+          connSel.append(opt);
+        }
+        connSel.value = data.items.some((i) => i.id === currentConnId) ? currentConnId : data.items[0].id;
+        connField.append(connSel);
+
+        const modelField = el("label", "chat-model-field");
+        modelField.append(el("span", "", tr("Model")));
+        const modelSel = el("select");
+        modelSel.dataset.chatModel = "1";
+        const customInput = el("input");
+        customInput.type = "text";
+        customInput.dataset.chatCustomModel = "1";
+        customInput.placeholder = tr("Model ID");
+        customInput.hidden = true;
+        modelField.append(modelSel, customInput);
+
+        const effortField = el("label", "chat-model-field");
+        effortField.append(el("span", "", tr("Reasoning effort")));
+        const effortSel = el("select");
+        effortSel.dataset.chatEffort = "1";
+        effortField.append(effortSel);
+
+        const populateEfforts = (cid, mid) => {
+          const disc = discoveredByConn.get(cid);
+          const levels = (disc?.efforts && disc.efforts[mid])
+            || (hasSession && cid === currentConnId && mid === currentModelId ? view.state.efforts : null)
+            || effortsFor(mid) || [];
+          effortField.hidden = !hasSession || !levels.length;
+          effortSel.replaceChildren();
+          for (const lvl of levels) {
+            const opt = el("option", "", effortName(lvl, levels));
+            opt.value = lvl;
+            effortSel.append(opt);
+          }
+          if (levels.length) {
+            effortSel.value = levels.includes(currentEffort) ? currentEffort : levels[0];
+          }
+        };
+
+        const populateModels = (cid, preferred = "") => {
+          const profile = data.items.find((i) => i.id === cid);
+          const disc = discoveredByConn.get(cid);
+          const ids = [];
+          const seen = new Set();
+          const push = (id) => {
+            if (!id || seen.has(id)) return;
+            seen.add(id);
+            ids.push(id);
+          };
+          if (preferred) push(preferred);
+          if (cid === currentConnId && currentModelId) push(currentModelId);
+          if (profile) push(modelOf(profile));
+          for (const id of (disc?.models || [])) push(id);
+          for (const id of (profile?.models || [])) push(id);
+          modelSel.replaceChildren();
+          for (const id of ids) {
+            const opt = el("option", "", nameOf(id) || id);
+            opt.value = id;
+            modelSel.append(opt);
+          }
+          const other = el("option", "", tr("Other model…"));
+          other.value = "__custom__";
+          modelSel.append(other);
+          const pick = preferred || (cid === currentConnId ? currentModelId : "") || (profile ? modelOf(profile) : "")
+            || ids[0] || "__custom__";
+          if (ids.includes(pick)) {
+            modelSel.value = pick;
+            customInput.hidden = true;
+          } else {
+            modelSel.value = "__custom__";
+            customInput.hidden = false;
+            customInput.value = pick === "__custom__" ? "" : pick;
+          }
+          const chosen = modelSel.value === "__custom__" ? customInput.value.trim() : modelSel.value;
+          populateEfforts(cid, chosen);
+        };
+
+        const loadModelsFor = async (cid, preferred = "") => {
+          populateModels(cid, preferred);
+          if (discoveredByConn.has(cid)) return;
+          const profile = data.items.find((i) => i.id === cid);
+          if (!profile || (!profile.credential?.ready && profile.config.provider !== "openai-chat")) return;
+          try {
+            const res = await fetchConnectionModels(cid);
+            discoveredByConn.set(cid, res || {});
+            if (connSel.value === cid && wrap.isConnected) {
+              const cur = modelSel.value === "__custom__" ? customInput.value.trim() : modelSel.value;
+              populateModels(cid, cur || preferred);
+            }
+          } catch { /* keep saved/default models */ }
+        };
+
+        connSel.addEventListener("change", () => {
+          const profile = data.items.find((i) => i.id === connSel.value);
+          void loadModelsFor(connSel.value, profile ? modelOf(profile) : "");
+        });
+        modelSel.addEventListener("change", () => {
+          customInput.hidden = modelSel.value !== "__custom__";
+          if (!customInput.hidden) customInput.focus();
+          const chosen = modelSel.value === "__custom__" ? customInput.value.trim() : modelSel.value;
+          populateEfforts(connSel.value, chosen);
+        });
+        customInput.addEventListener("input", () => populateEfforts(connSel.value, customInput.value.trim()));
+
+        const apply = button(hasSession ? tr("Apply to this chat") : tr("Apply"), async () => {
+          const cid = connSel.value;
+          const chosenModel = (modelSel.value === "__custom__" ? customInput.value : modelSel.value).trim();
+          if (!chosenModel) {
+            toast(tr("Choose a model first."));
+            return;
+          }
+          if (hasSession) {
+            const payload = { key: "model", value: chosenModel };
+            if (cid !== currentConnId) payload.connection = cid;
+            const res = await api(`/api/sessions/${view.session}/config`, payload);
+            if (res?.state) setState(res.state);
+            if (!effortField.hidden && effortSel.value && effortSel.value !== effortNow()) {
+              const eRes = await api(`/api/sessions/${view.session}/config`,
+                { key: "reasoning_effort", value: effortSel.value });
+              if (eRes?.state) setState(eRes.state);
+            }
+            syncModels();
+            drawModel();
+            if (active(body)) draw();
+            toast(view.state?.busy ? tr("Applies from your next turn.") : tr("Updated this conversation."));
+          } else {
+            const profile = data.items.find((i) => i.id === cid);
+            if (profile && chosenModel !== modelOf(profile)) {
+              await post("connection", { id: profile.id, name: profile.name,
+                config: { ...profile.config, model: chosenModel } });
+            }
+            if (cid !== data.active) {
+              await post("connection", { id: cid, operation: "activate", model: chosenModel });
+            }
+            view.next = null;
+            keep("next", null);
+            await refreshConnections();
+            toast(tr("Updated default model."));
+          }
+        }, "ink");
+        apply.dataset.applyChatModel = "1";
+
+        grid.append(connField, modelField, effortField);
+        const actions = el("div", "chat-model-actions");
+        actions.append(apply);
+        wrap.append(top, grid, actions);
+        void loadModelsFor(connSel.value, currentModelId);
+        return wrap;
       };
       const row = (p, isDefault) => {
         const open = modelsView.open === p.id;
@@ -1602,6 +1784,23 @@
         sub.append(shown, el("span", `state ${tone}`, said));
         what.append(sub);
         line.append(connectionMark(p, data.presets), what);
+        const chatConn = view.session && view.state
+          ? (view.state.pending?.connection || view.state.connection || data.active) : null;
+        const canUseInChat = Boolean(view.session && view.state && p.id !== chatConn
+          && (p.credential?.ready || p.config.provider === "openai-chat") && modelOf(p));
+        if (canUseInChat) {
+          const useHere = button(tr("Use in this chat"), async () => {
+            const res = await api(`/api/sessions/${view.session}/config`,
+              { key: "model", value: modelOf(p), connection: p.id });
+            if (res?.state) setState(res.state);
+            syncModels();
+            drawModel();
+            if (active(body)) draw();
+            toast(view.state?.busy ? tr("Applies from your next turn.") : tr("Updated this conversation."));
+          });
+          useHere.classList.add("reveal");
+          line.append(useHere);
+        }
         if (isDefault) {
           const badge = el("span", "svc-default");
           badge.append(icon("check"), el("span", "", tr("Default")));

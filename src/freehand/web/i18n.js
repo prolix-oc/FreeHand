@@ -1632,6 +1632,20 @@
     "Run only": "仅运行",
     "Wait until the model finishes before editing a command.": "请等待模型完成后再编辑命令。",
     "Enter a command to run.": "请输入要运行的命令。",
+    "This conversation": "当前对话",
+    "Choose connection and model": "选择连接和模型",
+    "Changes apply from your next turn.": "更改将从下一轮生效。",
+    "Assign a connection and model for this chat.": "为此对话分配连接和模型。",
+    "Pick the default connection and model for new conversations.": "为新对话选择默认连接和模型。",
+    "Connection": "连接",
+    "Needs sign-in": "需要登录",
+    "Apply to this chat": "应用到此对话",
+    "Choose a model first.": "请先选择一个模型。",
+    "Applies from your next turn.": "将从下一轮生效。",
+    "Updated this conversation.": "已更新当前对话。",
+    "Updated default model.": "已更新默认模型。",
+    "Use in this chat": "用于此对话",
+    "Apply": "应用",
   };
 
   // Match preformatted UI labels only. New dynamic labels should use tr(key, ...values) directly.

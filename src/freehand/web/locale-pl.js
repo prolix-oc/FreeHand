@@ -1897,4 +1897,19 @@ export default {
   "Wait until the model finishes before editing a command.":
     "Poczekaj, aż model zakończy, zanim zaczniesz edytować polecenie.",
   "Enter a command to run.": "Wpisz polecenie do uruchomienia.",
+  "This conversation": "Ta rozmowa",
+  "Choose connection and model": "Wybierz połączenie i model",
+  "Changes apply from your next turn.": "Zmiany zaczną obowiązywać od następnej tury.",
+  "Assign a connection and model for this chat.": "Przypisz połączenie i model do tego czatu.",
+  "Pick the default connection and model for new conversations.":
+    "Wybierz domyślne połączenie i model dla nowych rozmów.",
+  "Connection": "Połączenie",
+  "Needs sign-in": "Wymaga logowania",
+  "Apply to this chat": "Zastosuj do tego czatu",
+  "Choose a model first.": "Najpierw wybierz model.",
+  "Applies from your next turn.": "Zacznie obowiązywać od następnej tury.",
+  "Updated this conversation.": "Zaktualizowano tę rozmowę.",
+  "Updated default model.": "Zaktualizowano domyślny model.",
+  "Use in this chat": "Użyj w tym czacie",
+  "Apply": "Zastosuj",
 };

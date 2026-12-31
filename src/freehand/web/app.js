@@ -583,23 +583,60 @@ function leaveMenu() {
   if (again) again.classList.remove("open");
 }
 
-function watchMenu(pop, anchor) {
+function isTouchDevice() {
+  return typeof matchMedia === "function" && matchMedia("(hover: none), (pointer: coarse)").matches;
+}
+
+function viewportRect() {
+  const vv = window.visualViewport;
+  const vLeft = vv ? Math.max(0, Math.round(vv.offsetLeft)) : 0;
+  const vTop = vv ? Math.max(0, Math.round(vv.offsetTop)) : 0;
+  const width = vv ? Math.round(vv.width) : innerWidth;
+  const height = vv ? Math.round(vv.height) : innerHeight;
+  const vRight = vLeft + width;
+  const vBottom = vTop + (vv ? Math.round(vv.height) : innerHeight);
+  return { left: vLeft, top: vTop, width, height, right: vRight, bottom: vBottom };
+}
+
+function watchMenu(pop, anchor, reposition = null) {
+  let lastWidth = innerWidth;
   const away = (event) => {
     const trigger = event.target.closest?.("[data-menu]");
     if (pop.contains(event.target) || anchor?.contains(event.target) || (trigger && sameMenu(trigger))) return;
     closeMenus();
   };
-  const resized = () => {
-    if (pop.contains(document.activeElement)) leaveMenu(); else closeMenus();
+  const placeSoon = () => {
+    if (!reposition || !pop.isConnected) return;
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => { if (pop.isConnected) reposition(); });
+    } else reposition();
   };
+  const resized = () => {
+    // On mobile, opening/closing the virtual keyboard or browser chrome changes viewport height without changing
+    // width. Reposition the popover instead of dismissing it so search inputs and pickers stay usable.
+    const active = document.activeElement;
+    const typingInPop = Boolean(active && pop.contains(active) && /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName));
+    const keyboard = typeof document !== "undefined" && document.documentElement?.classList?.contains("keyboard-open");
+    if (innerWidth === lastWidth && (isTouchDevice() || typingInPop || keyboard)) {
+      placeSoon();
+      return;
+    }
+    lastWidth = innerWidth;
+    if (pop.contains(active)) leaveMenu(); else closeMenus();
+  };
+  const vv = typeof window !== "undefined" ? window.visualViewport : null;
   pop._cleanup = () => {
     document.removeEventListener("pointerdown", away, true);
     document.removeEventListener("focusin", away);
     removeEventListener("resize", resized);
+    vv?.removeEventListener("resize", placeSoon);
+    vv?.removeEventListener("scroll", placeSoon);
   };
   document.addEventListener("pointerdown", away, true);
   document.addEventListener("focusin", away);
   addEventListener("resize", resized);
+  vv?.addEventListener("resize", placeSoon);
+  vv?.addEventListener("scroll", placeSoon);
 }
 
 // A menu grows out of its control: from the side it opened on, at the control's middle.
@@ -667,24 +704,23 @@ function popMenu(anchor, rows, cls = "", point = null) {
   const parent = point && anchor.closest("dialog");
   (parent || document.body).append(pop);
   setTimeout(() => { if (pop.isConnected) pop.focus({ preventScroll: true }); });
-  watchMenu(pop, point ? null : anchor);
-  const vv = window.visualViewport;
-  const vLeft = vv ? Math.max(0, Math.round(vv.offsetLeft)) : 0;
-  const vTop = vv ? Math.max(0, Math.round(vv.offsetTop)) : 0;
-  const vRight = vLeft + (vv ? Math.round(vv.width) : innerWidth);
-  const vBottom = vTop + (vv ? Math.round(vv.height) : innerHeight);
-  if (point) {
-    pop.style.left = `${Math.max(vLeft + 8, Math.min(point.clientX, vRight - pop.offsetWidth - 8))}px`;
-    pop.style.top = `${Math.max(vTop + 8, Math.min(point.clientY, vBottom - pop.offsetHeight - 8))}px`;
-    pop.style.transformOrigin = "top left";
-    return pop;
-  }
-  const box = anchor.getBoundingClientRect();
-  const left = Math.min(Math.max(box.right - pop.offsetWidth, vLeft + 8), vRight - pop.offsetWidth - 8);
-  const below = box.bottom + 6 + pop.offsetHeight < vBottom;
-  pop.style.left = `${left}px`;
-  pop.style.top = `${below ? box.bottom + 6 : Math.max(box.top - pop.offsetHeight - 6, vTop + 8)}px`;
-  growFrom(pop, box, left, below);
+  const place = () => {
+    const vp = viewportRect();
+    if (point) {
+      pop.style.left = `${Math.max(vp.left + 8, Math.min(point.clientX, vp.right - pop.offsetWidth - 8))}px`;
+      pop.style.top = `${Math.max(vp.top + 8, Math.min(point.clientY, vp.bottom - pop.offsetHeight - 8))}px`;
+      pop.style.transformOrigin = "top left";
+      return;
+    }
+    const box = anchor.getBoundingClientRect();
+    const left = Math.min(Math.max(box.right - pop.offsetWidth, vp.left + 8), vp.right - pop.offsetWidth - 8);
+    const below = box.bottom + 6 + pop.offsetHeight < vp.bottom;
+    pop.style.left = `${left}px`;
+    pop.style.top = `${below ? box.bottom + 6 : Math.max(box.top - pop.offsetHeight - 6, vp.top + 8)}px`;
+    growFrom(pop, box, left, below);
+  };
+  place();
+  watchMenu(pop, point ? null : anchor, place);
   return pop;
 }
 
@@ -5040,21 +5076,27 @@ function pickProject(anchor) {
   if (view.cwd) pop.append(folders);
   draw();
   document.body.append(pop);
-  const box = anchor.getBoundingClientRect();
-  const chrome = pop.offsetHeight - list.offsetHeight;
-  const want = Math.min(list.scrollHeight, 320);
-  const roomBelow = innerHeight - box.bottom - 16, roomAbove = box.top - 16;
-  // below the chip, as its chevron says, over the composer, when a fair part of the list fits there: above, it
-  // would cover the page's title
-  const below = roomBelow >= Math.min(want + chrome, 260) || roomBelow >= roomAbove;
-  list.style.maxHeight = `${Math.max(96, Math.min(want, (below ? roomBelow : roomAbove) - chrome))}px`;
-  const left = Math.min(Math.max(box.left + box.width / 2 - pop.offsetWidth / 2, 8), innerWidth - pop.offsetWidth - 8);
-  pop.style.left = `${left}px`;
-  pop.style.top = `${below ? box.bottom + 6 : Math.max(box.top - pop.offsetHeight - 6, 8)}px`;
-  growFrom(pop, box, left, below);
+  const place = () => {
+    const vp = viewportRect();
+    const box = anchor.getBoundingClientRect();
+    const chrome = pop.offsetHeight - list.offsetHeight;
+    const want = Math.min(list.scrollHeight, 320);
+    const roomBelow = vp.bottom - box.bottom - 16, roomAbove = box.top - vp.top - 16;
+    // below the chip, as its chevron says, over the composer, when a fair part of the list fits there: above, it
+    // would cover the page's title
+    const below = roomBelow >= Math.min(want + chrome, 260) || roomBelow >= roomAbove;
+    list.style.maxHeight = `${Math.max(96, Math.min(want, (below ? roomBelow : roomAbove) - chrome))}px`;
+    const left = Math.min(Math.max(box.left + box.width / 2 - pop.offsetWidth / 2, vp.left + 8),
+      vp.right - pop.offsetWidth - 8);
+    pop.style.left = `${left}px`;
+    pop.style.top = `${below ? box.bottom + 6 : Math.max(box.top - pop.offsetHeight - 6, vp.top + 8)}px`;
+    growFrom(pop, box, left, below);
+  };
+  place();
   mark();
-  (searchable ? search : pop).focus({ preventScroll: true });
-  watchMenu(pop, anchor);
+  pop.tabIndex = -1;
+  (searchable && !isTouchDevice() ? search : pop).focus({ preventScroll: true });
+  watchMenu(pop, anchor, place);
   return pop;
 }
 
@@ -6923,6 +6965,7 @@ function pickModelAndEffort() {
   view.menuFrom = anchor;
   anchor.setAttribute("aria-expanded", "true");
   const pop = el("div", "pop models");
+  pop.tabIndex = -1;
   pop.setAttribute("role", "dialog");
   pop.setAttribute("aria-label", "Model and reasoning effort");
   const search = el("input");
@@ -6958,15 +7001,23 @@ function pickModelAndEffort() {
   let browsing = initial, searchFrom = initial, shown = [], at = -1, lastQuery = null;
   let navigating = false, saving = false;
   const query = () => search.value.trim().toLowerCase();
+  const focusPicker = () => {
+    // Do not summon the mobile virtual keyboard automatically; users can tap search when they want to filter.
+    if (isTouchDevice()) pop.focus({ preventScroll: true });
+    else search.focus({ preventScroll: true });
+  };
   const place = () => {
+    const vp = viewportRect();
     const box = anchor.getBoundingClientRect();
-    const room = Math.max(box.top, innerHeight - box.bottom) - 16;
+    const roomAbove = box.top - vp.top - 16;
+    const roomBelow = vp.bottom - box.bottom - 16;
+    const room = Math.max(roomAbove, roomBelow);
     const fixed = pop.offsetHeight - list.offsetHeight;
     list.style.maxHeight = `${Math.max(60, Math.min(390, room - fixed))}px`;
-    const below = innerHeight - box.bottom > box.top && box.bottom + 6 + pop.offsetHeight < innerHeight;
-    const left = Math.min(Math.max(box.right - pop.offsetWidth, 8), innerWidth - pop.offsetWidth - 8);
+    const below = roomBelow > roomAbove && box.bottom + 6 + pop.offsetHeight < vp.bottom;
+    const left = Math.min(Math.max(box.right - pop.offsetWidth, vp.left + 8), vp.right - pop.offsetWidth - 8);
     pop.style.left = `${left}px`;
-    pop.style.top = `${below ? box.bottom + 6 : Math.max(box.top - pop.offsetHeight - 6, 8)}px`;
+    pop.style.top = `${below ? box.bottom + 6 : Math.max(box.top - pop.offsetHeight - 6, vp.top + 8)}px`;
     growFrom(pop, box, left, below);
   };
   const mark = (index) => {
@@ -6986,7 +7037,7 @@ function pickModelAndEffort() {
       if (!pop.isConnected) return;
       if (close) { closeMenus(); input.focus(); return; }
       render();
-      search.focus({ preventScroll: true });
+      focusPicker();
     } finally {
       delete pop.dataset.activating;
       saving = false;
@@ -7018,7 +7069,7 @@ function pickModelAndEffort() {
     keep("freehand.favoritesByConnection", { ...favoriteLists(), [source.id]: [...stars] });
     render();
     mark(shown.findIndex((r) => r.source === source && r.name === name));
-    search.focus({ preventScroll: true });
+    focusPicker();
   };
   const addRow = (source, name, starred) => {
     const listed = starred !== undefined;
@@ -7193,7 +7244,7 @@ function pickModelAndEffort() {
         navigating = false;
         list.scrollTop = 0;
         refresh();
-        search.focus({ preventScroll: true });
+        focusPicker();
       });
       menu.append(button);
     }
@@ -7224,8 +7275,8 @@ function pickModelAndEffort() {
   });
   document.body.append(pop);
   render();
-  search.focus({ preventScroll: true });
-  watchMenu(pop, anchor);
+  focusPicker();
+  watchMenu(pop, anchor, place);
   prefetchModels().then(() => {
     if (pop.isConnected && initial.id === pickerConnection()) updateActive(initial);
   });
@@ -7307,11 +7358,12 @@ async function pickPrompt(anchor = $("prompt")) {
 
   let data = view.promptData, selectedBase = "coding", saving = false;
   const place = () => {
+    const vp = viewportRect();
     const box = anchor.getBoundingClientRect();
-    const below = innerHeight - box.bottom > box.top && box.bottom + 6 + pop.offsetHeight < innerHeight;
-    const left = Math.min(Math.max(box.right - pop.offsetWidth, 8), innerWidth - pop.offsetWidth - 8);
+    const below = vp.bottom - box.bottom > box.top - vp.top && box.bottom + 6 + pop.offsetHeight < vp.bottom;
+    const left = Math.min(Math.max(box.right - pop.offsetWidth, vp.left + 8), vp.right - pop.offsetWidth - 8);
     pop.style.left = `${left}px`;
-    pop.style.top = `${below ? box.bottom + 6 : Math.max(box.top - pop.offsetHeight - 6, 8)}px`;
+    pop.style.top = `${below ? box.bottom + 6 : Math.max(box.top - pop.offsetHeight - 6, vp.top + 8)}px`;
     growFrom(pop, box, left, below);
   };
   const presetById = (id) => data?.presets?.find((p) => p.id === id);
@@ -7417,7 +7469,7 @@ async function pickPrompt(anchor = $("prompt")) {
     editor.disabled = true;
     place();
   }
-  watchMenu(pop, anchor);
+  watchMenu(pop, anchor, place);
   try {
     const fresh = await fetchPromptData(true);
     if (!pop.isConnected) return;

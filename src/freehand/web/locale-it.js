@@ -1931,4 +1931,19 @@ export default {
   "Wait until the model finishes before editing a command.":
     "Attendi il completamento del modello prima di modificare un comando.",
   "Enter a command to run.": "Inserisci un comando da eseguire.",
+  "This conversation": "Questa conversazione",
+  "Choose connection and model": "Scegli connessione e modello",
+  "Changes apply from your next turn.": "Le modifiche si applicano dal turno successivo.",
+  "Assign a connection and model for this chat.": "Assegna una connessione e un modello a questa chat.",
+  "Pick the default connection and model for new conversations.":
+    "Scegli la connessione e il modello predefiniti per le nuove conversazioni.",
+  "Connection": "Connessione",
+  "Needs sign-in": "Accesso richiesto",
+  "Apply to this chat": "Applica a questa chat",
+  "Choose a model first.": "Scegli prima un modello.",
+  "Applies from your next turn.": "Si applica dal turno successivo.",
+  "Updated this conversation.": "Questa conversazione è stata aggiornata.",
+  "Updated default model.": "Modello predefinito aggiornato.",
+  "Use in this chat": "Usa in questa chat",
+  "Apply": "Applica",
 };

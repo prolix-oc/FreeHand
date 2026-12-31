@@ -1890,4 +1890,19 @@ export default {
   "Wait until the model finishes before editing a command.":
     "Дождитесь завершения работы модели, прежде чем редактировать команду.",
   "Enter a command to run.": "Введите команду для выполнения.",
+  "This conversation": "Этот диалог",
+  "Choose connection and model": "Выбрать подключение и модель",
+  "Changes apply from your next turn.": "Изменения вступят в силу со следующего хода.",
+  "Assign a connection and model for this chat.": "Назначьте подключение и модель для этого чата.",
+  "Pick the default connection and model for new conversations.":
+    "Выберите подключение и модель по умолчанию для новых диалогов.",
+  "Connection": "Подключение",
+  "Needs sign-in": "Требуется вход",
+  "Apply to this chat": "Применить к этому чату",
+  "Choose a model first.": "Сначала выберите модель.",
+  "Applies from your next turn.": "Вступит в силу со следующего хода.",
+  "Updated this conversation.": "Этот диалог обновлен.",
+  "Updated default model.": "Модель по умолчанию обновлена.",
+  "Use in this chat": "Использовать в этом чате",
+  "Apply": "Применить",
 };

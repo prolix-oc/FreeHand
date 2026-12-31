@@ -1882,4 +1882,19 @@ export default {
   "Wait until the model finishes before editing a command.":
     "Bir komutu düzenlemeden önce modelin bitirmesini bekleyin.",
   "Enter a command to run.": "Çalıştırmak için bir komut girin.",
+  "This conversation": "Bu konuşma",
+  "Choose connection and model": "Bağlantı ve model seçin",
+  "Changes apply from your next turn.": "Değişiklikler sonraki turdan itibaren geçerli olur.",
+  "Assign a connection and model for this chat.": "Bu sohbet için bir bağlantı ve model atayın.",
+  "Pick the default connection and model for new conversations.":
+    "Yeni konuşmalar için varsayılan bağlantı ve modeli seçin.",
+  "Connection": "Bağlantı",
+  "Needs sign-in": "Oturum açma gerekli",
+  "Apply to this chat": "Bu sohbete uygula",
+  "Choose a model first.": "Önce bir model seçin.",
+  "Applies from your next turn.": "Sonraki turdan itibaren geçerli olur.",
+  "Updated this conversation.": "Bu konuşma güncellendi.",
+  "Updated default model.": "Varsayılan model güncellendi.",
+  "Use in this chat": "Bu sohbette kullan",
+  "Apply": "Uygula",
 };
