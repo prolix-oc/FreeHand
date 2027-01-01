@@ -5100,7 +5100,8 @@ function pickProject(anchor) {
   if (view.cwd) pop.append(folders);
   draw();
   document.body.append(pop);
-  const place = () => {
+  // Avoid shadowing module-level place() which draw() uses for the active project path.
+  const position = () => {
     const vp = viewportRect();
     const box = anchor.getBoundingClientRect();
     const chrome = pop.offsetHeight - list.offsetHeight;
@@ -5116,11 +5117,11 @@ function pickProject(anchor) {
     pop.style.top = `${below ? box.bottom + 6 : Math.max(box.top - pop.offsetHeight - 6, vp.top + 8)}px`;
     growFrom(pop, box, left, below);
   };
-  place();
+  position();
   mark();
   pop.tabIndex = -1;
   (searchable && !isTouchDevice() ? search : pop).focus({ preventScroll: true });
-  watchMenu(pop, anchor, place);
+  watchMenu(pop, anchor, position);
   return pop;
 }
 

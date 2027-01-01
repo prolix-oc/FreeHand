@@ -253,6 +253,67 @@ function matches(node, sel) {
     assert.ok(appCode.includes("watchMenu(pop, anchor, place)"), "watchMenu reposition missing");
     void calls; void toasts; void view; void connections;
     console.log("ok");
+  } else if (mode === "pick_project") {
+    // Regression: pickProject() must call outer place() without being shadowed by its local reposition callback.
+    const start = appCode.indexOf("function pickProject(anchor) {");
+    const end = appCode.indexOf("\n// ---- sessions", start);
+    assert.ok(start >= 0 && end > start, "pickProject slice not found");
+    const slice = appCode.slice(start, end);
+
+    const body = makeElem("body");
+    body.isConnected = true;
+    const anchor = makeElem("button");
+    body.append(anchor);
+    let watched = null;
+    const view = { cwd: "/work/beta", going: null, overview: {}, menuFrom: null };
+    const place = () => (view.going ? view.going.cwd : view.cwd);
+    const context = {
+      view,
+      place,
+      el: (tag, cls, txt) => makeElem(tag, cls, txt),
+      icon: (name) => makeElem("svg", `i i-${name}`),
+      short: (s) => s,
+      toggleMenuClosed: () => false,
+      closeMenus: () => {},
+      addProject: () => {},
+      additionalDirectories: () => {},
+      openFolder: () => {},
+      isTouchDevice: () => false,
+      viewportRect: () => ({ left: 0, top: 0, width: 800, height: 600, right: 800, bottom: 600 }),
+      growFrom: () => {},
+      watchMenu: (pop, anc, reposition) => { watched = { pop, anc, reposition }; },
+      sessionGroups: () => [
+        { name: "alpha", path: "/work/alpha" },
+        { name: "beta", path: "/work/beta" },
+        { name: "gamma", path: "/work/gamma" },
+        { name: "delta", path: "/work/delta" },
+        { name: "epsilon", path: "/work/epsilon" },
+        { name: "zeta", path: "/work/zeta" },
+        { name: "eta", path: "/work/eta" },
+      ],
+      document: { body },
+      Math,
+    };
+    vm.createContext(context);
+    vm.runInContext(slice, context);
+
+    const pop = context.pickProject(anchor);
+    assert.ok(pop && pop.isConnected, "project picker popup should mount");
+    const selected = pop.querySelectorAll("button").filter((b) => b.getAttribute("aria-selected") === "true");
+    assert.equal(selected.length, 1, "current project from outer place() should be selected");
+    assert.equal(selected[0].title, "/work/beta");
+    assert.equal(typeof watched?.reposition, "function", "watchMenu should receive reposition callback");
+    watched.reposition();
+
+    // Filtering after open must still read outer place() rather than invoking the reposition callback.
+    const search = pop.querySelector("input");
+    assert.ok(search, "search input should render for > 6 projects");
+    search.value = "beta";
+    search.dispatch("input");
+    const filtered = pop.querySelectorAll("button").filter((b) => b.getAttribute("aria-selected") === "true");
+    assert.equal(filtered.length, 1, "filtered list should still mark current project");
+    assert.equal(filtered[0].title, "/work/beta");
+    console.log("ok");
   } else {
     throw new Error(`unknown mode: ${mode}`);
   }
