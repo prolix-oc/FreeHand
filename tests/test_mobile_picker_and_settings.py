@@ -14,6 +14,7 @@ from freehand import server
     "touch_watch_menu",
     "desktop_watch_menu",
     "settings_assign_chat_model",
+    "pick_project",
 ])
 def test_mobile_picker_and_settings_js(mode):
     node = shutil.which("node")
