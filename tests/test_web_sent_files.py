@@ -193,7 +193,7 @@ def test_a_message_offers_copy_and_undo_but_no_edit(attachments):
     page, _ = attachments
     sent(page)
     assert page.eval("[...document.querySelectorAll('.you .acts .act')].map(b => b.title)") == [
-        "Copy", "Go back to before this message"]
+        "Copy", "Fork from before this message", "Go back to before this message"]
     assert page.eval("!document.querySelector('.you .edit') && typeof editInPlace === 'undefined'")
 
 

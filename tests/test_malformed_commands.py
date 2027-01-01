@@ -269,3 +269,44 @@ def test_tool_use_failed_can_be_recovered_by_editing_command(tmp_path):
     assert status == "replied"
     assert any(it.get("type") == "function_call" for it in ag.items)
     assert any(it.get("type") == "function_call_output" and "fixed" in str(it.get("output")) for it in ag.items)
+
+
+def test_non_bash_tool_error_in_journal_does_not_crash_history(tmp_path):
+    d = session.create(tmp_path, interactive=True)
+    c = control.Controller(d, tmp_path)
+    try:
+        c.agent.journal("tool_call", tool="request_user_input", call_id="q1", args='{"_raw": "bad"}')
+        c.agent.journal("tool_error", tool="request_user_input", call_id="q1", error="invalid JSON")
+        hist = control.history(d)
+        tool = next(e for e in hist if e["type"] == "tool")
+        assert tool["name"] == "request_user_input"
+        assert tool["ok"] is False
+        assert tool["status"] == "not run"
+        assert "invalid JSON" in tool["output"]
+    finally:
+        c.closed = True
+
+
+def test_live_turn_end_event_includes_failed_command_for_inline_editor(tmp_path):
+    bad_cmd = "echo 'unclosed"
+    srv = FakeResponses([
+        [call("bash", 1, command=bad_cmd)],
+        [call("bash", 2, command=bad_cmd)],
+    ])
+    try:
+        session.save_setting("api_base", srv.url)
+        d = session.create(tmp_path, interactive=True)
+        c = control.Controller(d, tmp_path)
+        events = []
+        c.listeners.append(events.append)
+        try:
+            c.send("run broken")
+            c.worker.join(10)
+            te = next(e for e in events if e["type"] == "turn_end")
+            assert te["status"] == "error"
+            assert te["failed_command"]["command"] == bad_cmd
+            assert "missing closing quote" in te["failed_command"]["diagnosis"]
+        finally:
+            c.closed = True
+    finally:
+        srv.close()

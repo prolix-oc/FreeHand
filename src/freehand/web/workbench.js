@@ -1580,7 +1580,7 @@
         }
         nodes.push(hero);
         if (!modelsView.adding && data.items.length) {
-          nodes.push(chatAssignmentCard());
+          nodes.push(chatAssignmentCard(current));
         }
         if (modelsView.adding) nodes.push(...adding());
         else {
@@ -1592,15 +1592,15 @@
         body.replaceChildren(...nodes);
       };
       const discoveredByConn = new Map();
-      const chatAssignmentCard = () => {
+      const chatAssignmentCard = (activeDefault) => {
         const hasSession = Boolean(view.session && view.state);
         const currentConnId = hasSession
           ? (view.state.pending?.connection || view.state.connection || data.active)
           : data.active;
         const currentModelId = hasSession
           ? (view.state.pending?.model || view.state.model || "")
-          : (current ? modelOf(current) : "");
-        const currentEffort = hasSession ? effortNow() : (current?.config?.reasoning_effort || "");
+          : (activeDefault ? modelOf(activeDefault) : "");
+        const currentEffort = hasSession ? effortNow() : (activeDefault?.config?.reasoning_effort || "");
         const wrap = el("div", "chat-model-card");
         const top = el("div", "chat-model-head");
         top.append(
@@ -1767,7 +1767,10 @@
         const actions = el("div", "chat-model-actions");
         actions.append(apply);
         wrap.append(top, grid, actions);
-        void loadModelsFor(connSel.value, currentModelId);
+        if (connSel.value === currentConnId && Array.isArray(view.models) && view.models.length) {
+          discoveredByConn.set(connSel.value, { models: view.models, efforts: view.modelEfforts || {} });
+        }
+        populateModels(connSel.value, currentModelId);
         return wrap;
       };
       const row = (p, isDefault) => {
@@ -1784,23 +1787,6 @@
         sub.append(shown, el("span", `state ${tone}`, said));
         what.append(sub);
         line.append(connectionMark(p, data.presets), what);
-        const chatConn = view.session && view.state
-          ? (view.state.pending?.connection || view.state.connection || data.active) : null;
-        const canUseInChat = Boolean(view.session && view.state && p.id !== chatConn
-          && (p.credential?.ready || p.config.provider === "openai-chat") && modelOf(p));
-        if (canUseInChat) {
-          const useHere = button(tr("Use in this chat"), async () => {
-            const res = await api(`/api/sessions/${view.session}/config`,
-              { key: "model", value: modelOf(p), connection: p.id });
-            if (res?.state) setState(res.state);
-            syncModels();
-            drawModel();
-            if (active(body)) draw();
-            toast(view.state?.busy ? tr("Applies from your next turn.") : tr("Updated this conversation."));
-          });
-          useHere.classList.add("reveal");
-          line.append(useHere);
-        }
         if (isDefault) {
           const badge = el("span", "svc-default");
           badge.append(icon("check"), el("span", "", tr("Default")));

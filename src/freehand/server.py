@@ -657,6 +657,7 @@ class Hub:
                 "calls": s.get("turns", 0), "busy": bool(c and (c.busy or c.elsewhere)),
                 "question_count": sum(len(q["questions"]) for q in c.questions.snapshot()) if c else 0,
                 "pinned": bool(s.get("pinned")), "archived": bool(s.get("archived")),
+                "forked_from": s.get("forked_from"),
                 "subagent": s.get("subagent"),
                 "subagent_counts": (self.subagents.counts(s["id"], direct=s["subagent_ids"])
                                     if "subagent_ids" in s else self.subagents.counts(s["id"])),

@@ -263,19 +263,19 @@ def history(d: Path, records: list[dict[str, Any]] | None = None, first: int = 0
             args = e["args"] if "_truncated" not in e["args"] else {"command": e["args"]["_truncated"]}
             entry = {"type": "tool", "name": k, "args": args, "done": bool(r), "ok": True, "status": "",
                      "at": r.get("ts"), **({"call_id": e.get("call_id")} if e.get("call_id") else {})}
-            if k == "bash" and r:
-                if r.get("kind") == "tool_error" or ("error" in r and "exit_code" not in r):
-                    entry.update(output=clip(str(r.get("error") or "")), ok=False, status="not run")
-                else:
-                    took = f"{float(r.get('duration_s') or 0):.1f}s"
-                    ok = r.get("exit_code") == 0 and not r.get("killed")
-                    entry.update(output=clip(export.bash_output(e).rstrip("\n")), ok=ok,
-                                 status=(f"killed after {took}" if r.get("killed") else took if ok
-                                         else f"exit {r.get('exit_code')} · {took}"))
+            if r and (r.get("kind") == "tool_error" or ("error" in r and "exit_code" not in r and "result" not in r)):
+                entry.update(output=clip(str(r.get("error") or "")), ok=False, status="not run")
+            elif k == "bash" and r:
+                took = f"{float(r.get('duration_s') or 0):.1f}s"
+                ok = r.get("exit_code") == 0 and not r.get("killed")
+                entry.update(output=clip(export.bash_output(e).rstrip("\n")), ok=ok,
+                             status=(f"killed after {took}" if r.get("killed") else took if ok
+                                     else f"exit {r.get('exit_code')} · {took}"))
             elif k == "request_user_input" and r:
-                entry["status"], entry["output"] = questions.receipt(r["result"])
-                entry["answers"] = questions.answered(r["result"])
-                entry["request"] = questions.pending_id(r["result"])
+                raw_res = str(r.get("result") or "")
+                entry["status"], entry["output"] = questions.receipt(raw_res)
+                entry["answers"] = questions.answered(raw_res)
+                entry["request"] = questions.pending_id(raw_res)
                 entry["asked_at"] = e.get("called")          # the wait for an answer is not the model's work
             elif k in subagents.TOOL_NAMES and r:
                 raw_res = str(r.get("result") or "")
@@ -1078,8 +1078,10 @@ class Controller:
         ready.wait()
         self.report_changes(snap.get("commit"))
         elapsed_s = round(time.time() - t0, 1)
+        failed_cmd = self.agent.meta.get("last_failed_command") if status == "error" else None
         self.emit({"type": "turn_end", "status": status, "turn": self.agent.meta["turn"],
                    "summary": summary if status != "replied" else "",
+                   "failed_command": failed_cmd,
                    "elapsed_s": elapsed_s, "snapshot_warning": self.snaps.disabled if gate.expired else None})
 
     def forget_waiting(self, text: str, mode: str, latest: bool = False) -> dict[str, Any] | None:
@@ -1448,8 +1450,10 @@ class Controller:
         else:
             finish_text()
         elapsed_s = round(time.time() - t0, 1)
+        failed_cmd = self.agent.meta.get("last_failed_command") if status == "error" else None
         self.emit({"type": "turn_end", "status": status, "turn": self.agent.meta["turn"],
                    "summary": summary if status != "replied" else "",
+                   "failed_command": failed_cmd,
                    "elapsed_s": elapsed_s, "snapshot_warning": self.snaps.disabled if gate.expired else None})
         hooks.run_event("post_turn", {"session": self.dir.name, "cwd": str(self.cwd), "status": status,
                                       "elapsed_s": elapsed_s}, cwd=self.cwd, blocking=False)
@@ -1892,7 +1896,15 @@ class Controller:
             connection = None
         if key == "reasoning_effort":
             model = self.pending.get("model") or self.agent.cfg.get("model")
-            offered = session.model_efforts(self.agent.cfg, model)
+            cfg_for_effort = self.agent.cfg
+            if self.busy and self.pending.get("connection"):
+                from freehand import connections
+                try:
+                    cfg_for_effort = connections.picker_config(
+                        self.pending["connection"], Path(self.agent.cfg.get("workdir") or self.cwd))
+                except Exception:  # noqa: BLE001
+                    cfg_for_effort = self.agent.cfg
+            offered = session.model_efforts(cfg_for_effort, model)
             if value not in offered:
                 raise ControlError(f"{model} takes the effort {ui.efforts_text(offered)}." if offered
                                    else f"The reasoning effort of {model} cannot be set.")

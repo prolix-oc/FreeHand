@@ -2187,7 +2187,7 @@ class Interactive:
             self.renderer.user(text)
             self.start_turn(text)
 
-    def start_turn(self, text: str, images: list[tuple[str, bytes]] | None = None) -> None:
+    def start_turn(self, text: str | Resume, images: list[tuple[str, bytes]] | None = None) -> None:
         self.agent.reset_cancel()
         self.busy, self.stopping, self.quit_requested = True, False, False
         self.turns_started += 1
@@ -2203,7 +2203,7 @@ class Interactive:
         def work() -> None:
             finished = False
             try:
-                message: str | None = text
+                message: str | Resume | None = text
                 attached = images or []
                 while message:
                     if not self.send(message, attached):
@@ -2291,26 +2291,30 @@ class Interactive:
             app.invalidate()
         tui.redraw_questions()                    # a picker open over the log draws it too, as it grows
 
-    def send(self, text: str, images: list[tuple[str, bytes]] | None = None) -> bool:
+    def send(self, text: str | Resume, images: list[tuple[str, bytes]] | None = None) -> bool:
         """Run one turn (in the working thread). Returns False when the turn was interrupted or failed."""
         self.agent.sync()                    # turns run meanwhile by another Freehand on this session come first
         session.apply_conversation_settings(self.agent)
-        asked, at, sent = text, len(self.agent.items), time.time()
+        resuming = isinstance(text, Resume)
+        asked = "" if resuming else text
+        at, sent = len(self.agent.items), time.time()
 
         def record(commit: str | None) -> None:
+            if resuming:
+                return
             with self.snap_lock:
                 self.save_messages(self.messages()
                                    + [{"items": at, "commit": commit, "text": asked[:4000], "time": sent}])
         # the snapshot of the files is taken while the model is first called: commands wait for it, the model does not
-        gate = self.snaps.checkpoint_async(tui.fit((asked.strip().splitlines() or [""])[0], 80), record,
-                                           after=self._last_snap)
+        label = "retry" if resuming else tui.fit((asked.strip().splitlines() or [""])[0], 80)
+        gate = self.snaps.checkpoint_async(label, record, after=self._last_snap)
         ready = self._last_snap = gate.done
         self.agent.tools_gate = gate
         parts = []
         for _, data in images or []:
             export.store_image(self.dir, data)
             parts.append(image_part(data))
-        if self.fresh:
+        if not resuming and self.fresh:
             text = session.context_block(self.cwd, project=self.trusted()) + text
             self.fresh = False
         t0 = time.time()
@@ -2922,7 +2926,7 @@ class Interactive:
         elif cmd == "/retry":
             turn = self.agent.meta.get("turn")
             if isinstance(turn, int) and self.agent.can_resume(turn):
-                self.turn(Resume(turn))
+                self.start_turn(Resume(turn))
             else:
                 self.say("There is no failed step to retry.", "dim")
         elif cmd == "/status":

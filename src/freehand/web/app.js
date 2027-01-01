@@ -579,7 +579,8 @@ function leaveMenu() {
     ? document.querySelector(`[data-menu="${CSS.escape(from.dataset.menu)}"]`) : from;
   // a row's button shows only while the row is hovered or focused: shown for the focus to land, then kept by it
   if (again && again.isConnected) again.classList.add("open");
-  if (again && again.isConnected && again.offsetParent !== null) again.focus(); else input.focus();
+  if (again && again.isConnected && again.offsetParent !== null) again.focus();
+  else if (!isTouchDevice()) input.focus();
   if (again) again.classList.remove("open");
 }
 
@@ -2609,7 +2610,7 @@ function showEvent(ev) {
           receipt.append(mark, withLinks(el("span", ev.summary ? "said" : "said builtin"), text));
         } else withLinks(receipt, text);
         if (ev.status === "error" && Number.isSafeInteger(ev.turn)) {
-          const failedCmd = view.state?.failed_command;
+          const failedCmd = ev.failed_command || view.state?.failed_command;
           if (failedCmd && failedCmd.tool === "bash") {
             const edit = el("button", "edit-cmd", "Edit command");
             edit.type = "button";
@@ -5475,6 +5476,20 @@ function drawOpening(data, opened = false) {
   }
   if (live?.tool_output && view.tool) {
     show({ type: "tool_output", delta: live.tool_output });
+  }
+  const failedCmd = data.state?.failed_command;
+  if (failedCmd && failedCmd.tool === "bash" && !atWork(data.state)) {
+    const receipts = log.querySelectorAll(".receipt.err");
+    const lastErr = receipts[receipts.length - 1];
+    if (lastErr && !lastErr.querySelector(".edit-cmd")) {
+      const edit = el("button", "edit-cmd", "Edit command");
+      edit.type = "button";
+      edit.title = "Fix the failed command and continue without rewinding";
+      edit.addEventListener("click", () => openCommandEditor(lastErr, failedCmd));
+      const again = lastErr.querySelector(".again");
+      if (again) lastErr.insertBefore(edit, again);
+      else lastErr.append(edit);
+    }
   }
 }
 

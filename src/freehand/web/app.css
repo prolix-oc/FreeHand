@@ -414,7 +414,6 @@ main:has(#log > .welcome) #dock { margin-bottom: auto; }
   body:has(> .pop) main:has(#log > .welcome) #log { flex: 1 1 auto; margin-top: 0; }
   main:has(#log > .welcome):has(#composer:focus-within) #dock,
   body:has(> .pop) main:has(#log > .welcome) #dock { margin-bottom: 0; }
-  dialog.settings .card .reveal { opacity: 1; }
 }
 html.keyboard-open, html.keyboard-open body { height: var(--vv-height, 100%); overflow: hidden; }
 html.keyboard-open #app { position: fixed; left: 0; right: 0; top: var(--vv-top, 0px);
@@ -2207,6 +2206,7 @@ dialog.settings .card .what .svc-detail { color: var(--muted); overflow: hidden;
 dialog.settings .card .what .svc-detail.mono { font: var(--text-s)/1.45 var(--mono); color: var(--faint); }
 dialog.settings .card .reveal { opacity: 0; transition: opacity .15s ease, background-color .12s ease; }
 dialog.settings .card:is(:hover, :focus-within) .reveal { opacity: 1; }
+@media (hover: none), (pointer: coarse) { dialog.settings .card .reveal { opacity: 1; } }
 dialog.settings .card.svc .btn.remove:hover { color: var(--red);
   background: color-mix(in srgb, var(--red) 9%, transparent); }
 dialog.settings .svc-default { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 26px;

@@ -214,7 +214,7 @@ function matches(node, sel) {
     }
     console.log("ok");
   } else if (mode === "settings_assign_chat_model") {
-    // Verify workbench.js renders "This conversation" card and applies connection + model + effort via session config API
+    // Verify workbench.js renders "This conversation" card and posts connection/model/effort to session config API
     const calls = [];
     const toasts = [];
     const body = makeElem("div");
@@ -245,11 +245,11 @@ function matches(node, sel) {
       ],
     };
     // Verify static invariants in workbench.js for chatAssignmentCard & Use in this chat
-    assert.ok(wbCode.includes("const chatAssignmentCard = () => {"), "chatAssignmentCard missing");
+    assert.ok(wbCode.includes("const chatAssignmentCard = (activeDefault) => {"), "chatAssignmentCard missing");
     assert.ok(wbCode.includes('api(`/api/sessions/${view.session}/config`, payload)'), "session config POST missing");
-    assert.ok(wbCode.includes('tr("Use in this chat")'), "Use in this chat button missing");
     assert.ok(wbCode.includes('tr("Apply to this chat")'), "Apply to this chat button missing");
-    assert.ok(appCode.includes("if (isTouchDevice()) pop.focus({ preventScroll: true });"), "touch focusPicker missing");
+    assert.ok(appCode.includes("if (isTouchDevice()) pop.focus({ preventScroll: true });"),
+      "touch focusPicker missing");
     assert.ok(appCode.includes("watchMenu(pop, anchor, place)"), "watchMenu reposition missing");
     void calls; void toasts; void view; void connections;
     console.log("ok");
